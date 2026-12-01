@@ -176,14 +176,14 @@ class _SetSheetState extends State<_SetSheet> {
     _secBuf = '${seconds % 60}';
     if (_isTm && c != null) {
       final empty = c.tm <= 0;
-      _wBuf = empty ? '0' : fmtW(appState.weightFromKg(c.bestW));
+      _wBuf = empty ? '0' : fmtW(appState.weightForDisplay(c.bestW));
       _rBuf = empty ? '0' : '${c.bestR}';
       _pctBuf = '75';
       _distBuf = '5';
       _target = _Field.weight;
       _freshFields.add(_Field.weight);
     } else if (s != null && _isCycle && c != null) {
-      _wBuf = fmtW(appState.weightFromKg(setWeight(c, s)));
+      _wBuf = fmtW(appState.weightForDisplay(setWeight(c, s)));
       _rBuf = '${s.reps}';
       _distBuf = fmtW(appState.distanceFromMeters(s.distanceM));
       _rirReps = s.rirReps;
@@ -200,7 +200,7 @@ class _SetSheetState extends State<_SetSheet> {
         _lastEdited = _Field.weight;
       }
     } else if (s != null) {
-      _wBuf = fmtW(appState.weightFromKg(s.w ?? 0));
+      _wBuf = fmtW(appState.weightForDisplay(s.w ?? 0));
       _rBuf = '${s.reps}';
       _pctBuf = '75';
       _distBuf = fmtW(appState.distanceFromMeters(s.distanceM));
@@ -284,7 +284,7 @@ class _SetSheetState extends State<_SetSheet> {
               : ((exact / c.step).round() * c.step * 100).roundToDouble() / 100;
           _approxW = (rounded - exact).abs() > 0.001;
           _approxP = false;
-          _wBuf = fmtW(appState.weightFromKg(rounded));
+          _wBuf = fmtW(appState.weightForDisplay(rounded));
         } else if (t == _Field.weight) {
           _lastEdited = _Field.weight;
           if (c.tm > 0) {
@@ -478,7 +478,7 @@ class _SetSheetState extends State<_SetSheet> {
     final max = estimateOneRm(weight, reps);
     String value(int r) => max <= 0
         ? '—'
-        : '~${weightForReps(max, r).round()} ${appState.weightLabel}';
+        : '~${appState.weightForDisplay(weightForReps(max, r)).round()} ${appState.weightLabel}';
     Widget cell(String text,
         {bool dim = false, bool center = false, bool divider = false}) {
       return Container(
@@ -603,7 +603,7 @@ class _SetSheetState extends State<_SetSheet> {
               if (_isTm) ...[
                 const SizedBox(height: 10),
                 Text(
-                    'Расчётный разовый максимум: ${fmtW(appState.weightFromKg(_tmResult))} ${appState.weightLabel}',
+                    'Расчётный разовый максимум: ${fmtW(appState.weightForDisplay(_tmResult))} ${appState.weightLabel}',
                     style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,

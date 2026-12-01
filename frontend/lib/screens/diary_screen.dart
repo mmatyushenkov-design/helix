@@ -60,7 +60,8 @@ class DiaryScreen extends StatefulWidget {
   State<DiaryScreen> createState() => _DiaryScreenState();
 }
 
-class _DiaryScreenState extends State<DiaryScreen> {
+class _DiaryScreenState extends State<DiaryScreen>
+    with AutomaticKeepAliveClientMixin {
   static const _pageBase = 10000;
   DateTime _selected = _dateOnly(DateTime.now());
   late DateTime _viewMonth = DateTime(_selected.year, _selected.month);
@@ -88,7 +89,25 @@ class _DiaryScreenState extends State<DiaryScreen> {
   }
 
   @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    appState.addListener(_restoreSelectedWeek);
+  }
+
+  void _restoreSelectedWeek() {
+    if (!mounted || appState.tabIndex != 2) return;
+    final selectedMonday = _monday(_selected);
+    if (_viewMonday == selectedMonday) return;
+    setState(() => _viewMonday = selectedMonday);
+    _syncPages();
+  }
+
+  @override
   void dispose() {
+    appState.removeListener(_restoreSelectedWeek);
     _weekPages.dispose();
     _monthPages.dispose();
     _scroll.dispose();
@@ -499,6 +518,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) {
@@ -1153,9 +1173,9 @@ class _CelebrateAnimState extends State<CelebrateAnim>
         fontSize: 22, fontWeight: FontWeight.w800, color: appState.accent);
     // Сначала выравниваем дробную часть, затем целую. У каждого разряда
     // остаётся собственная колонка: 122,5 → 125,0 и 125,0 → 127,5.
-    final oldRaw = fmtW(appState.weightFromKg(widget.oldTm));
+    final oldRaw = fmtW(appState.weightForDisplay(widget.oldTm));
     final newRaw = fmtW(appState
-        .weightFromKg(widget.oldTm + (widget.animate ? widget.step : 0)));
+        .weightForDisplay(widget.oldTm + (widget.animate ? widget.step : 0)));
     final oldParts = oldRaw.split(',');
     final newParts = newRaw.split(',');
     final decimals = (oldParts.length > 1 ? oldParts[1].length : 0) >

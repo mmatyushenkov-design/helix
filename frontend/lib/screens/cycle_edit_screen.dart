@@ -84,7 +84,7 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
             FlameLabel(
                 text: c.tm <= 0
                     ? '? | ? ${appState.weightLabel}'
-                    : '${fmtW(appState.weightFromKg(c.tm))} ${appState.weightLabel} | ${fmtW(appState.weightFromKg(c.bestW))}×${c.bestR}'),
+                    : '${fmtW(appState.weightForDisplay(c.tm))} ${appState.weightLabel} | ${fmtW(appState.weightForDisplay(c.bestW))}×${c.bestR}'),
           ],
         ),
       ),
@@ -116,7 +116,7 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
                           TextStyle(fontSize: 20, fontWeight: FontWeight.w700))
                   : Text.rich(
                       TextSpan(children: [
-                        TextSpan(text: fmtW(appState.weightFromKg(c.tm))),
+                        TextSpan(text: fmtW(appState.weightForDisplay(c.tm))),
                         TextSpan(
                             text: ' ${appState.weightLabel}',
                             style: const TextStyle(
@@ -145,7 +145,7 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
                     DropdownMenuItem(
                         value: step,
                         child: Text(
-                            '${fmtW(appState.weightFromKg(step))} ${appState.weightLabel}')),
+                            '${fmtW(appState.weightForDisplay(step))} ${appState.weightLabel}')),
                 ],
                 onChanged: (v) => _mutate(() => c.step = v ?? c.step),
               ),

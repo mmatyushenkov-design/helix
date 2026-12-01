@@ -26,6 +26,7 @@ class AppState extends ChangeNotifier {
   int amrapNoticeCount = 0;
   bool get amrapNoticeShown => amrapNoticeCount > 0;
   set amrapNoticeShown(bool value) => amrapNoticeCount = value ? 1 : 0;
+  bool hasLaunched = false;
   int tabIndex = 0;
   String? lastAddedEntryId;
   DateTime? lastAddedEntryDate;
@@ -164,6 +165,11 @@ class AppState extends ChangeNotifier {
       exerciseById(exerciseId)?.name(language) ?? fallback ?? '';
 
   double weightFromKg(double kg) => kgToDisplay(kg, weightUnit);
+  double weightForDisplay(double kg) {
+    final value = weightFromKg(kg);
+    return weightUnit == WeightUnit.lb ? value.roundToDouble() : value;
+  }
+
   double weightToKg(double value) => displayToKg(value, weightUnit);
   double distanceFromMeters(double meters) =>
       metersToDisplay(meters, distanceUnit);
@@ -230,6 +236,12 @@ class AppState extends ChangeNotifier {
     var index = exercises.indexWhere((e) => e.id == target.id);
     if (index < 0) index = exercises.length;
     exercises.insert(after ? index + 1 : index, exercise);
+    notifyListeners();
+  }
+
+  void moveCycle(int oldIndex, int newIndex) {
+    if (oldIndex == newIndex) return;
+    cycles.insert(newIndex, cycles.removeAt(oldIndex));
     notifyListeners();
   }
 
@@ -609,6 +621,7 @@ class AppState extends ChangeNotifier {
         'interfaceSize': interfaceSize,
         'amrapNoticeShown': amrapNoticeShown,
         'amrapNoticeCount': amrapNoticeCount,
+        'hasLaunched': hasLaunched,
         'weightUnit': weightUnit.name,
         'distanceUnit': distanceUnit.name,
       };
@@ -726,6 +739,8 @@ class AppState extends ChangeNotifier {
     amrapNoticeCount = ((j['amrapNoticeCount'] as num?)?.toInt() ??
             ((j['amrapNoticeShown'] as bool? ?? false) ? 1 : 0))
         .clamp(0, 2);
+    // Существующие пользователи уже прошли первый запуск приложения.
+    hasLaunched = j['hasLaunched'] as bool? ?? true;
     weightUnit = WeightUnit.values.firstWhere((u) => u.name == j['weightUnit'],
         orElse: () => WeightUnit.kg);
     distanceUnit = DistanceUnit.values.firstWhere(

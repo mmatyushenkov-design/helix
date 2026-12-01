@@ -416,9 +416,10 @@ void main() {
     expect(find.textContaining('ВНИМАНИЕ!'), findsOneWidget);
     expect(find.textContaining('в хорошей технике'), findsOneWidget);
     expect(find.textContaining('два раза в неделю'), findsOneWidget);
-    expect(find.textContaining('поддерживающая, с маленькими весами'),
+    expect(find.textContaining('Не забывайте про разминочные подходы.'),
         findsOneWidget);
-    expect(find.textContaining('хорошей технике.'), findsOneWidget);
+    expect(find.textContaining('не чаще, чем один раз в 4 недели.'),
+        findsOneWidget);
     expect(
         find.textContaining('именно на такой режим тренировок'), findsNothing);
   });

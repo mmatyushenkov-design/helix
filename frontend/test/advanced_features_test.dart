@@ -72,6 +72,14 @@ void main() {
             metersToDisplay(5000, DistanceUnit.mi), DistanceUnit.mi),
         closeTo(5000, 1e-9));
     expect(metersToDisplay(5000, DistanceUnit.km), 5);
+
+    final state = AppState()..weightUnit = WeightUnit.lb;
+    expect(state.weightFromKg(100), closeTo(220.46226218, 1e-9));
+    expect(state.weightForDisplay(100), 220);
+    expect(state.weightForDisplay(100.2), 221);
+    expect(fmtW(state.weightForDisplay(100)), '220');
+    state.weightUnit = WeightUnit.kg;
+    expect(state.weightForDisplay(100.2), 100.2);
   });
 
   test('Подписи единиц и компактные дни длинного цикла', () {

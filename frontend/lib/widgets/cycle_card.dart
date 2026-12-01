@@ -12,7 +12,9 @@ import 'set_box.dart';
 class CycleCard extends StatefulWidget {
   final Cycle cycle;
   final Color accent;
-  const CycleCard({super.key, required this.cycle, required this.accent});
+  final int? dragIndex;
+  const CycleCard(
+      {super.key, required this.cycle, required this.accent, this.dragIndex});
 
   @override
   State<CycleCard> createState() => _CycleCardState();
@@ -122,9 +124,9 @@ class _CycleCardState extends State<CycleCard>
     final best = appState.heaviestSetLastMonth(c);
     final bestText = best == null
         ? '—'
-        : '${fmtW(appState.weightFromKg(best.w))}×${best.reps}';
+        : '${fmtW(appState.weightForDisplay(best.w))}×${best.reps}';
     final streak = appState.completedCycleStreak(c);
-    return Row(
+    final row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
@@ -164,7 +166,7 @@ class _CycleCardState extends State<CycleCard>
             end: Alignment.bottomRight,
           ).createShader(r),
           child: Text(
-            '${fmtW(appState.weightFromKg(c.tm))} ${appState.weightLabel} | $bestText',
+            '${fmtW(appState.weightForDisplay(c.tm))} ${appState.weightLabel} | $bestText',
             maxLines: 1,
             style: const TextStyle(
                 fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
@@ -188,6 +190,10 @@ class _CycleCardState extends State<CycleCard>
         ),
       ],
     );
+    final index = widget.dragIndex;
+    return index == null
+        ? row
+        : ReorderableDelayedDragStartListener(index: index, child: row);
   }
 
   Widget _emptyCard(BuildContext context) {

@@ -45,7 +45,11 @@ void main() {
     await tester.tap(find.text('Программа'));
     await tester.pumpAndSettle();
     expect(appState.tabIndex, 1);
-    expect(find.text('Раздел программы пока пуст'), findsOneWidget);
+    expect(find.text('Раздел "программа" пуст'), findsOneWidget);
+    expect(
+        find.text(
+            'Здесь можно будет выбрать подходящую программу тренировок или создать свою.'),
+        findsOneWidget);
     await tester.tap(find.text('Статистика'));
     await tester.pumpAndSettle();
     expect(appState.tabIndex, 3);
@@ -608,6 +612,43 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Дневник сохраняет день и возвращается к его неделе',
+      (tester) async {
+    await tester.pumpWidget(const WorkoutTrackerApp());
+    await tester.tap(find.text('Дневник'));
+    await tester.pumpAndSettle();
+    final now = DateTime.now();
+    final selected = now.weekday < DateTime.sunday
+        ? now.add(const Duration(days: 1))
+        : now.subtract(const Duration(days: 1));
+    final day = find.descendant(
+        of: find.byKey(const Key('calendar')),
+        matching: find.text('${selected.day}'));
+    await tester.tap(day);
+    await tester.pumpAndSettle();
+    final title = find.text(workoutDateTitle(selected));
+    expect(title, findsOneWidget);
+
+    await tester.drag(find.byKey(const Key('calendar')), const Offset(-320, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Настройки'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Дневник'));
+    await tester.pumpAndSettle();
+
+    expect(title, findsOneWidget);
+    expect(
+        find.descendant(
+          of: find.byKey(const Key('calendar')),
+          matching: find.byWidgetPredicate((widget) =>
+              widget is Text &&
+              widget.data == '${selected.day}' &&
+              widget.style?.color == Colors.black),
+        ),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Карточки статистики не переполняются на экране телефона',
       (tester) async {
     tester.view.physicalSize = const Size(360, 780);
@@ -618,8 +659,14 @@ void main() {
       home: StatsDetailScreen(exerciseId: exercise.id, name: exercise.nameRu),
     ));
     await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
     expect(find.text('за всё время'), findsWidgets);
+    expect(find.text('Максимальный расчётный разовый максимум'), findsWidgets);
+    expect(find.text('Максимальный объём (тоннаж) тренировки'), findsOneWidget);
+    final maxWeightTitle = find.text('Максимальный сделанный вес');
+    expect(maxWeightTitle, findsOneWidget);
+    expect(tester.widget<Text>(maxWeightTitle).maxLines, 2);
+    expect(find.text('140 кг × 5'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Анимация конца цикла: дробный вес, огонёк и единицы',
@@ -691,6 +738,12 @@ void main() {
     expect(title, findsOneWidget);
     expect(tester.widget<Text>(title).style?.fontSize, 13.5);
     expect(tester.takeException(), isNull);
+  });
+
+  test('Первый запуск открывает циклы, следующие — дневник', () {
+    expect(startupTab(false, null), 0);
+    expect(startupTab(true, null), 2);
+    expect(startupTab(false, '4'), 4);
   });
 
   test('Заголовок тренировки: сегодня без года, другая дата с годом', () {

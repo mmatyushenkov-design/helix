@@ -241,65 +241,74 @@ class CyclesScreen extends StatelessWidget {
       listenable: appState,
       builder: (context, _) {
         final accent = appState.accent;
-        return ListView(
+        return ReorderableListView(
           padding: EdgeInsets.fromLTRB(
               appState.interfaceSize == 'standard' ? 8 : 16,
               8,
               appState.interfaceSize == 'standard' ? 8 : 16,
               24),
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(tr('cycles'),
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 24, fontWeight: FontWeight.w800)),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: () async {
-                    FocusScope.of(context).unfocus();
-                    final choice = await showExercisePicker(context);
-                    if (choice == null || !context.mounted) return;
-                    final c = appState.addCycle(choice.exerciseId,
-                        template: choice.template);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => CycleEditScreen(cycle: c)));
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: accent,
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(20)),
+          buildDefaultDragHandles: false,
+          onReorderItem: appState.moveCycle,
+          header: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(tr('cycles'),
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 24, fontWeight: FontWeight.w800)),
                   ),
-                  child: Text(tr('newCycle'),
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            if (appState.cycles.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(top: 42, left: 22, right: 22),
-                child: Text(
-                  'ВНИМАНИЕ!\n\n'
-                  'Для правильного подбора нагрузки и избежания травм '
-                  'необходимо выполнять упражнение в хорошей технике.\n\n'
-                  'Составление программы тренировок с использованием '
-                  'тренировочных циклов (периодизации) помогает стабильнее '
-                  'прогрессировать в рабочих весах за счёт чередования '
-                  'тяжёлых и лёгких тренировочных дней, использования разных '
-                  'диапазонов повторений и регулирования нагрузки.\n\n'
-                  'Рекомендуется делать каждое упражнение в цикле два раза в неделю:\n'
-                  'одна тренировка в рамках цикла,\n'
-                  'вторая - вне цикла, поддерживающая, с маленькими весами.',
-                  style: TextStyle(
-                      fontSize: 15, height: 1.45, color: Color(0xFF858585)),
-                ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () async {
+                      FocusScope.of(context).unfocus();
+                      final choice = await showExercisePicker(context);
+                      if (choice == null || !context.mounted) return;
+                      final c = appState.addCycle(choice.exerciseId,
+                          template: choice.template);
+                      Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => CycleEditScreen(cycle: c)));
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: accent,
+                      foregroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20)),
+                    ),
+                    child: Text(tr('newCycle'),
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                ],
               ),
-            for (final c in appState.cycles)
-              CycleCard(cycle: c, accent: accent),
+              const SizedBox(height: 14),
+              if (appState.cycles.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(top: 42, left: 22, right: 22),
+                  child: Text(
+                    'ВНИМАНИЕ!\n\n'
+                    'Для правильного подбора нагрузки и избежания травм '
+                    'необходимо выполнять упражнение в хорошей технике. '
+                    'Не забывайте про разминочные подходы.\n\n'
+                    'Составление программы тренировок с использованием '
+                    'тренировочных циклов (периодизации) помогает стабильнее '
+                    'прогрессировать в рабочих весах за счёт чередования '
+                    'тяжёлых и лёгких тренировочных дней, использования разных '
+                    'диапазонов повторений и регулирования нагрузки.\n\n'
+                    'Для наиболее эффективного прогресса в выбранном упражнении '
+                    'рекомендуется делать его два раза в неделю. '
+                    'Опытным атлетам рекомендуется повышать расчетный максимум '
+                    'цикла не чаще, чем один раз в 4 недели.',
+                    style: TextStyle(
+                        fontSize: 15, height: 1.45, color: Color(0xFF858585)),
+                  ),
+                ),
+            ],
+          ),
+          children: [
+            for (final (i, c) in appState.cycles.indexed)
+              CycleCard(
+                  key: ValueKey(c.id), cycle: c, accent: accent, dragIndex: i),
           ],
         );
       },

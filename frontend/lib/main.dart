@@ -12,10 +12,16 @@ import 'state/strings.dart';
 import 'theme.dart';
 import 'widgets/haptics.dart';
 
+int startupTab(bool hasLaunched, String? requestedTab) =>
+    int.tryParse(requestedTab ?? '') ?? (hasLaunched ? 2 : 0);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initPersistence();
-  appState.tabIndex = int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0;
+  appState.tabIndex =
+      startupTab(appState.hasLaunched, Uri.base.queryParameters['tab']);
+  appState.hasLaunched = true;
+  appState.touch();
   runApp(const WorkoutTrackerApp());
 }
 

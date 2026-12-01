@@ -42,7 +42,7 @@ class SetBoxData {
   });
 }
 
-class SetFlow extends StatelessWidget {
+class SetFlow extends StatefulWidget {
   final List<SetBoxData> sets;
   final void Function(int index)? onSetTap;
   final void Function(int oldIndex, int newIndex)? onReorder;
@@ -57,14 +57,8 @@ class SetFlow extends StatelessWidget {
 
   static const double gap = 8;
 
-  bool get _compact {
-    if (sets.length != 5) return false;
-    return sets.every((s) =>
-        _value(s, cycle: cycle).replaceAll(RegExp(r'\D'), '').length <= 5);
-  }
-
   static String _value(SetBoxData s, {bool cycle = false}) {
-    final weight = fmtW(appState.weightFromKg(s.w));
+    final weight = fmtW(appState.weightForDisplay(s.w));
     final distance = fmtW(appState.distanceFromMeters(s.distanceM));
     return switch (s.format) {
       RecordFormat.weightReps =>
@@ -76,40 +70,100 @@ class SetFlow extends StatelessWidget {
   }
 
   @override
+  State<SetFlow> createState() => _SetFlowState();
+}
+
+class _SetFlowState extends State<SetFlow> {
+  int? _dragFrom;
+  int? _dragTo;
+
+  bool get _compact {
+    if (widget.sets.length != 5) return false;
+    return widget.sets.every((s) =>
+        SetFlow._value(s, cycle: widget.cycle)
+            .replaceAll(RegExp(r'\D'), '')
+            .length <=
+        5);
+  }
+
+  void _startDrag(int index) {
+    setState(() {
+      _dragFrom = index;
+      _dragTo = index;
+    });
+  }
+
+  void _moveDrag(int index) {
+    if (_dragFrom == null || _dragTo == index) return;
+    setState(() => _dragTo = index);
+  }
+
+  void _finishDrag({required bool save}) {
+    final from = _dragFrom;
+    final to = _dragTo;
+    setState(() {
+      _dragFrom = null;
+      _dragTo = null;
+    });
+    if (save && from != null && to != null && from != to) {
+      widget.onReorder?.call(from, to);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final items = [
+      for (final (i, s) in widget.sets.indexed) (index: i, data: s)
+    ];
+    if (_dragFrom != null && _dragTo != null) {
+      items.insert(_dragTo!, items.removeAt(_dragFrom!));
+    }
     return LayoutBuilder(builder: (context, cons) {
       final standard = appState.interfaceSize == 'standard';
-      final compact = standard ? sets.length >= 6 : _compact;
-      final columns = standard ? (sets.length >= 6 ? 6 : 5) : (compact ? 5 : 4);
-      final spacing = standard ? 4.0 : gap;
+      final compact = standard ? items.length >= 6 : _compact;
+      final columns =
+          standard ? (items.length >= 6 ? 6 : 5) : (compact ? 5 : 4);
+      final spacing = standard ? 4.0 : SetFlow.gap;
       final itemW = (cons.maxWidth - spacing * (columns - 1)) / columns;
-      final hasPct = sets.any((s) => s.pct != null);
-      final hasTwoValues = sets.any((s) =>
-          s.format == RecordFormat.weightTime ||
-          s.format == RecordFormat.timeDistance);
-      final baseH = standard ? (cycle ? 49.0 : 52.0) : 56.0;
+      final hasPct = items.any((s) => s.data.pct != null);
+      final hasTwoValues = items.any((s) =>
+          s.data.format == RecordFormat.weightTime ||
+          s.data.format == RecordFormat.timeDistance);
+      final baseH = standard ? (widget.cycle ? 49.0 : 52.0) : 56.0;
       final itemH = baseH + (hasPct ? 14.0 : 0.0) + (hasTwoValues ? 20.0 : 0.0);
       return Wrap(
         spacing: spacing,
         runSpacing: spacing,
         children: [
-          for (var i = 0; i < sets.length; i++)
+          for (var i = 0; i < items.length; i++)
             SizedBox(
+              key: ValueKey(items[i].index),
               width: itemW,
               height: itemH,
               child: Builder(builder: (context) {
-                final box =
-                    SetBox(data: sets[i], compact: compact, cycle: cycle);
+                final originalIndex = items[i].index;
+                final box = SetBox(
+                    data: items[i].data, compact: compact, cycle: widget.cycle);
                 final child = GestureDetector(
-                  onTap: onSetTap == null ? null : () => onSetTap!(i),
+                  onTap: widget.onSetTap == null
+                      ? null
+                      : () => widget.onSetTap!(originalIndex),
                   child: box,
                 );
-                if (onReorder == null) return child;
+                if (widget.onReorder == null) return child;
                 return DragTarget<int>(
-                  onWillAcceptWithDetails: (details) => details.data != i,
-                  onAcceptWithDetails: (details) => onReorder!(details.data, i),
+                  onWillAcceptWithDetails: (details) {
+                    if (details.data == originalIndex) return false;
+                    _moveDrag(i);
+                    return true;
+                  },
+                  onAcceptWithDetails: (_) => _finishDrag(save: true),
                   builder: (context, candidate, _) => LongPressDraggable<int>(
-                    data: i,
+                    data: originalIndex,
+                    onDragStarted: () => _startDrag(originalIndex),
+                    onDragEnd: (_) {
+                      if (_dragFrom != null) _finishDrag(save: false);
+                    },
                     feedback: Material(
                       color: Colors.transparent,
                       child: SizedBox(width: itemW, height: itemH, child: box),
@@ -174,7 +228,7 @@ class SetBox extends StatelessWidget {
               fit: BoxFit.scaleDown,
               child: Text(
                 data.format == RecordFormat.weightTime
-                    ? '${fmtW(appState.weightFromKg(data.w))} ${appState.weightLabel}'
+                    ? '${fmtW(appState.weightForDisplay(data.w))} ${appState.weightLabel}'
                     : fmtDistanceMeters(data.distanceM),
                 maxLines: 1,
                 style:

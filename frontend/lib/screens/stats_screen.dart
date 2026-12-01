@@ -26,6 +26,7 @@ class SessionMetrics {
   final RecordFormat format;
   final double e1rm;
   final double maxWeight;
+  final int maxWeightReps;
   final double volume;
   final int maxReps;
   final int totalReps;
@@ -39,6 +40,7 @@ class SessionMetrics {
     required this.format,
     required this.e1rm,
     required this.maxWeight,
+    this.maxWeightReps = 0,
     required this.volume,
     required this.maxReps,
     required this.totalReps,
@@ -56,13 +58,15 @@ SessionMetrics? sessionMetrics(String date, DiaryEntry e) {
       values.fold(0.0, (a, b) => b > a ? b : a);
   final work = sets.where((s) => s.rir >= 0).toList();
   final e1rmSets = work.isEmpty ? sets : work;
+  final heaviest = sets.reduce((a, b) => b.w > a.w ? b : a);
   return SessionMetrics(
     date: date,
     format: e.recordFormat,
     e1rm: e.recordFormat == RecordFormat.weightReps
         ? maxDouble(e1rmSets.map((s) => estimateOneRm(s.w, s.reps)))
         : 0,
-    maxWeight: maxDouble(sets.map((s) => s.w)),
+    maxWeight: heaviest.w,
+    maxWeightReps: heaviest.reps,
     volume: e.recordFormat == RecordFormat.weightReps
         ? sets.fold(0.0, (a, s) => a + s.w * s.reps)
         : 0,
@@ -96,10 +100,11 @@ class MetricDef {
 
 List<MetricDef> metricsFor(RecordFormat format) => switch (format) {
       RecordFormat.weightReps => const [
-          MetricDef(
-              'e1rm', 'Расчётный разовый максимум', 'Estimated one-rep max'),
+          MetricDef('e1rm', 'Максимальный расчётный разовый максимум',
+              'Max estimated one-rep max'),
           MetricDef('maxw', 'Максимальный сделанный вес', 'Max weight'),
-          MetricDef('vol', 'Объём (тоннаж) тренировки', 'Workout volume'),
+          MetricDef('vol', 'Максимальный объём (тоннаж) тренировки',
+              'Max workout volume'),
           MetricDef('maxr', 'Макс. повторений', 'Max reps'),
         ],
       RecordFormat.weightTime => const [
@@ -153,6 +158,10 @@ String formatMetric(double value, String key) {
   if (key == 'pace') {
     final seconds = value.round();
     return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+  if ((key == 'e1rm' || key == 'maxw' || key == 'vol') &&
+      appState.weightUnit == WeightUnit.lb) {
+    return value.round().toString();
   }
   final rounded = (value * 10).roundToDouble() / 10;
   return rounded == rounded.truncateToDouble()
@@ -465,14 +474,19 @@ class _StatsDetailScreenState extends State<StatsDetailScreen> {
         '${value.substring(8, 10)}.${value.substring(5, 7)}.${value.substring(0, 4)}';
     SessionMetrics best(String key) => metrics
         .reduce((a, b) => metricValue(b, key) > metricValue(a, key) ? b : a);
+    (String, String, String) metricTile(MetricDef def) {
+      final point = best(def.key);
+      final base =
+          '${formatMetric(metricValue(point, def.key), def.key)} ${metricUnit(def.key)}'
+              .trim();
+      final value = def.key == 'maxw' && format == RecordFormat.weightReps
+          ? '$base × ${point.maxWeightReps}'
+          : base;
+      return (def.label(), value, date(point.date));
+    }
+
     final tiles = <(String, String, String)>[
-      for (final def in defs.take(4))
-        (
-          def.label(),
-          '${formatMetric(metricValue(best(def.key), def.key), def.key)} ${metricUnit(def.key)}'
-              .trim(),
-          date(best(def.key).date)
-        ),
+      for (final def in defs.take(4)) metricTile(def),
       (
         'Всего повторений',
         '${metrics.fold(0, (a, p) => a + p.totalReps)}',
@@ -492,7 +506,7 @@ class _StatsDetailScreenState extends State<StatsDetailScreen> {
         format == RecordFormat.timeDistance
             ? '${fmtW(appState.distanceFromMeters(metrics.fold(0.0, (a, p) => a + p.distanceM)))} ${appState.distanceLabel}'
             : format == RecordFormat.weightReps
-                ? '${fmtW(appState.weightFromKg(metrics.fold(0.0, (a, p) => a + p.volume)))} ${appState.weightLabel}'
+                ? '${fmtW(appState.weightForDisplay(metrics.fold(0.0, (a, p) => a + p.volume)))} ${appState.weightLabel}'
                 : fmtDuration(metrics.fold(0, (a, p) => a + p.totalDuration)),
         'за всё время'
       ),
@@ -521,8 +535,9 @@ class _StatsDetailScreenState extends State<StatsDetailScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    maxLines: 2,
+                    softWrap: true,
+                    overflow: TextOverflow.visible,
                     style: const TextStyle(
                         fontSize: 11, color: AppColors.textDim)),
                 const SizedBox(height: 4),

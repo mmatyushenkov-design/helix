@@ -7,8 +7,9 @@ const _ru = <String, String>{
   'stats': 'Статистика',
   'settings': 'Настройки',
   'newCycle': '+ Новый цикл',
-  'templatesEmpty': 'Раздел программы пока пуст',
-  'templatesEmptySub': 'Здесь появятся готовые тренировки',
+  'templatesEmpty': 'Раздел "программа" пуст',
+  'templatesEmptySub':
+      'Здесь можно будет выбрать подходящую программу тренировок или создать свою.',
   'appearance': 'Внешний вид',
   'accent': 'Цвет акцента',
   'language': 'Язык',

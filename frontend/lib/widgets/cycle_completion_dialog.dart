@@ -195,7 +195,7 @@ class _CycleCompletionDialogState extends State<CycleCompletionDialog> {
                   ),
                 ),
                 child: Text(
-                  'Увеличить расчётный\nмаксимум (${fmtW(appState.weightFromKg(widget.result.oldTm))} + ${fmtW(appState.weightFromKg(widget.result.step))} ${appState.weightLabel})',
+                  'Увеличить расчётный\nмаксимум (${fmtW(appState.weightForDisplay(widget.result.oldTm))} + ${fmtW(appState.weightForDisplay(widget.result.step))} ${appState.weightLabel})',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
