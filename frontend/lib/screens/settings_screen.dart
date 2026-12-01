@@ -13,22 +13,6 @@ import '../widgets/haptics.dart';
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
 
-  Future<void> _runFileAction(
-      BuildContext context, Future<String> Function() action) async {
-    try {
-      final path = await action();
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(path)));
-      }
-    } catch (e) {
-      if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$e')));
-      }
-    }
-  }
-
   /// Экспорт: JSON со всеми данными → ZIP → системное окно «Поделиться»
   /// (Telegram, почта, WhatsApp и другие приложения через «Ещё»).
   Future<void> _exportData(BuildContext context) async {
@@ -72,10 +56,15 @@ class SettingsScreen extends StatelessWidget {
     return ListenableBuilder(
       listenable: appState,
       builder: (context, _) => ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+            appState.interfaceSize == 'standard' ? 8 : 16,
+            8,
+            appState.interfaceSize == 'standard' ? 8 : 16,
+            24),
         children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 14),
+            padding: EdgeInsets.only(
+                bottom: appState.interfaceSize == 'standard' ? 10 : 14),
             child: Text(tr('settings'),
                 style:
                     const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
@@ -86,18 +75,39 @@ class SettingsScreen extends StatelessWidget {
               trailing: SizedBox(
                 height: 26,
                 child: DropdownButton<String>(
-                value: appState.language,
-                isDense: true,
-                underline: const SizedBox.shrink(),
-                dropdownColor: AppColors.surface2,
-                items: const [
-                  DropdownMenuItem(value: 'ru', child: Text('Русский')),
-                  DropdownMenuItem(value: 'en', child: Text('English')),
-                ],
-                onChanged: (v) {
-                  hapticTick();
-                  appState.setLanguage(v ?? 'ru');
-                },
+                  value: appState.language,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: AppColors.surface2,
+                  items: const [
+                    DropdownMenuItem(value: 'ru', child: Text('Русский')),
+                    DropdownMenuItem(value: 'en', child: Text('English')),
+                  ],
+                  onChanged: (v) {
+                    hapticTick();
+                    appState.setLanguage(v ?? 'ru');
+                  },
+                ),
+              ),
+            ),
+            _row(
+              'Размер интерфейса',
+              trailing: SizedBox(
+                height: 26,
+                child: DropdownButton<String>(
+                  value: appState.interfaceSize,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: AppColors.surface2,
+                  items: const [
+                    DropdownMenuItem(
+                        value: 'standard', child: Text('Стандарт')),
+                    DropdownMenuItem(value: 'large', child: Text('Большой')),
+                  ],
+                  onChanged: (v) {
+                    hapticTick();
+                    appState.setInterfaceSize(v ?? 'standard');
+                  },
                 ),
               ),
             ),
@@ -108,22 +118,22 @@ class SettingsScreen extends StatelessWidget {
               trailing: SizedBox(
                 height: 26,
                 child: DropdownButton<WeightUnit>(
-                value: appState.weightUnit,
-                isDense: true,
-                underline: const SizedBox.shrink(),
-                dropdownColor: AppColors.surface2,
-                items: [
-                  DropdownMenuItem(
-                      value: WeightUnit.kg,
-                      child: Text(
-                          weightUnitLabel(WeightUnit.kg, appState.language))),
-                  const DropdownMenuItem(
-                      value: WeightUnit.lb, child: Text('lb')),
-                ],
-                onChanged: (v) {
-                  hapticTick();
-                  appState.setWeightUnit(v ?? WeightUnit.kg);
-                },
+                  value: appState.weightUnit,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: AppColors.surface2,
+                  items: [
+                    DropdownMenuItem(
+                        value: WeightUnit.kg,
+                        child: Text(
+                            weightUnitLabel(WeightUnit.kg, appState.language))),
+                    const DropdownMenuItem(
+                        value: WeightUnit.lb, child: Text('lb')),
+                  ],
+                  onChanged: (v) {
+                    hapticTick();
+                    appState.setWeightUnit(v ?? WeightUnit.kg);
+                  },
                 ),
               ),
             ),
@@ -132,23 +142,23 @@ class SettingsScreen extends StatelessWidget {
               trailing: SizedBox(
                 height: 26,
                 child: DropdownButton<DistanceUnit>(
-                value: appState.distanceUnit == DistanceUnit.mi
-                    ? DistanceUnit.km
-                    : appState.distanceUnit,
-                isDense: true,
-                underline: const SizedBox.shrink(),
-                dropdownColor: AppColors.surface2,
-                items: [
-                  DropdownMenuItem(
-                      value: DistanceUnit.km,
-                      child: Text(distanceUnitLabel(
-                          DistanceUnit.km, appState.language))),
-                  // Мили временно отключены: учёт дистанции только в метрах/км.
-                ],
-                onChanged: (v) {
-                  hapticTick();
-                  appState.setDistanceUnit(v ?? DistanceUnit.km);
-                },
+                  value: appState.distanceUnit == DistanceUnit.mi
+                      ? DistanceUnit.km
+                      : appState.distanceUnit,
+                  isDense: true,
+                  underline: const SizedBox.shrink(),
+                  dropdownColor: AppColors.surface2,
+                  items: [
+                    DropdownMenuItem(
+                        value: DistanceUnit.km,
+                        child: Text(distanceUnitLabel(
+                            DistanceUnit.km, appState.language))),
+                    // Мили временно отключены: учёт дистанции только в метрах/км.
+                  ],
+                  onChanged: (v) {
+                    hapticTick();
+                    appState.setDistanceUnit(v ?? DistanceUnit.km);
+                  },
                 ),
               ),
             ),
@@ -161,12 +171,6 @@ class SettingsScreen extends StatelessWidget {
             ),
             _row(tr('restore'),
                 trailing: const _Val('›'), onTap: () => _restore(context)),
-            _row(
-              tr('exportCsv'),
-              trailing: const _Val('›'),
-              onTap: () => _runFileAction(context,
-                  () => LocalBackupService().exportCsv(appState.toJson())),
-            ),
           ]),
           _group(tr('about'), [
             _row(
@@ -185,13 +189,14 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Widget _group(String title, List<Widget> rows) {
+    final standard = appState.interfaceSize == 'standard';
     return Padding(
-      padding: const EdgeInsets.only(bottom: 20),
+      padding: EdgeInsets.only(bottom: standard ? 12 : 20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+            padding: EdgeInsets.fromLTRB(4, 0, 4, standard ? 8 : 10),
             child: Text(title.toUpperCase(),
                 style: const TextStyle(
                     fontSize: 13,
@@ -205,8 +210,9 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Widget _row(String label, {required Widget trailing, VoidCallback? onTap}) {
+    final standard = appState.interfaceSize == 'standard';
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: EdgeInsets.only(bottom: standard ? 6 : 8),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(color: AppColors.border),
@@ -221,7 +227,8 @@ class SettingsScreen extends StatelessWidget {
               },
         borderRadius: BorderRadius.circular(14),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          padding: EdgeInsets.symmetric(
+              horizontal: standard ? 12 : 16, vertical: standard ? 6 : 8),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -243,4 +250,3 @@ class _Val extends StatelessWidget {
   Widget build(BuildContext context) => Text(text,
       style: const TextStyle(fontSize: 14, color: AppColors.textDim));
 }
-

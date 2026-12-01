@@ -2,6 +2,8 @@
 /// дистанция в метрах. UI преобразует их в выбранные единицы только на границе.
 library;
 
+import 'dart:math' show exp, pow;
+
 import 'package:uuid/uuid.dart';
 
 const _uuid = Uuid();
@@ -765,6 +767,8 @@ class WorkoutTemplate {
       );
 }
 
+enum CycleTemplateKind { wave, wendler, custom }
+
 const mainCycleExercises = <String>{
   'Жим лёжа',
   'Становая тяга',
@@ -772,28 +776,59 @@ const mainCycleExercises = <String>{
   'Жим стоя',
 };
 
-/// Схема 5/3/1 с заданным запасом до отказа и AMRAP в последнем подходе
-/// первых трёх дней. В дневник попадает базовое число повторений без «+».
+CycleSet plannedCycleSet(double pct, int reps, {bool amrap = false}) =>
+    CycleSet(
+      pct: pct,
+      reps: reps,
+      rir: calculateRir(trainingMax: 100, weight: pct, reps: reps),
+      amrap: amrap,
+    );
+
+/// Схема 5/3/1 с фиксированной шкалой запаса и AMRAP в последнем подходе.
 List<CycleDay> tmpl531days() => [
       CycleDay([
+        CycleSet(pct: 60, reps: 5, rir: 5),
+        CycleSet(pct: 65, reps: 5, rir: 4),
+        CycleSet(pct: 70, reps: 5, rir: 1, amrap: true),
+      ]),
+      CycleDay([
+        CycleSet(pct: 65, reps: 3, rir: 4),
+        CycleSet(pct: 70, reps: 3, rir: 3),
+        CycleSet(pct: 75, reps: 3, rir: 1, amrap: true),
+      ]),
+      CycleDay([
+        CycleSet(pct: 70, reps: 5, rir: 4),
+        CycleSet(pct: 75, reps: 3, rir: 3),
+        CycleSet(pct: 85, reps: 1, rir: 1, amrap: true),
+      ]),
+      CycleDay([
+        CycleSet(pct: 50, reps: 5, rir: 5),
+        CycleSet(pct: 50, reps: 5, rir: 5),
+        CycleSet(pct: 50, reps: 5, rir: 5),
+      ]),
+    ];
+
+/// Схема 5/3/1 до введения шкалы AMRAP.
+List<CycleDay> previousTmpl531daysV2() => [
+      CycleDay([
+        CycleSet(pct: 60, reps: 5, rir: 5),
         CycleSet(pct: 65, reps: 5, rir: 5),
-        CycleSet(pct: 71, reps: 5, rir: 4),
-        CycleSet(pct: 79, reps: 5, rir: 3, amrap: true),
+        CycleSet(pct: 70, reps: 5, rir: 5, amrap: true),
       ]),
       CycleDay([
-        CycleSet(pct: 72.5, reps: 3, rir: 4),
-        CycleSet(pct: 80, reps: 3, rir: 3),
-        CycleSet(pct: 87, reps: 3, rir: 2, amrap: true),
+        CycleSet(pct: 65, reps: 3, rir: 5),
+        CycleSet(pct: 70, reps: 3, rir: 5),
+        CycleSet(pct: 75, reps: 3, rir: 5, amrap: true),
       ]),
       CycleDay([
-        CycleSet(pct: 75, reps: 5, rir: 3),
-        CycleSet(pct: 85, reps: 3, rir: 2),
-        CycleSet(pct: 95, reps: 1, rir: 1, amrap: true),
+        CycleSet(pct: 70, reps: 5, rir: 5),
+        CycleSet(pct: 75, reps: 3, rir: 5),
+        CycleSet(pct: 85, reps: 1, rir: 3, amrap: true),
       ]),
       CycleDay([
-        CycleSet(pct: 50, reps: 5, rir: 6),
-        CycleSet(pct: 50, reps: 5, rir: 6),
-        CycleSet(pct: 50, reps: 5, rir: 6),
+        CycleSet(pct: 50, reps: 5, rir: 5),
+        CycleSet(pct: 50, reps: 5, rir: 5),
+        CycleSet(pct: 50, reps: 5, rir: 5),
       ]),
     ];
 
@@ -872,11 +907,94 @@ bool cycleDaysEqual(Cycle c, List<CycleDay> days) =>
 
 bool hasLegacyTmpl531Days(Cycle c) =>
     cycleDaysEqual(c, legacyTmpl531days()) ||
-    cycleDaysEqual(c, previousTmpl531days());
+    cycleDaysEqual(c, previousTmpl531days()) ||
+    cycleDaysEqual(c, previousTmpl531daysV2());
 
-/// Пятидневная волна для остальных упражнений: на два повторения больше,
-/// чем в основном 5/3/1, при тех же RIR. Четвёртый день повторяет второй.
+CycleSet waveCycleSet(int reps, int rirCode, {bool amrap = false}) {
+  final pct =
+      (weightForReps(100, reps + rirRepsForCode(rirCode)) * 10).round() / 10;
+  return CycleSet(
+    pct: pct,
+    reps: reps,
+    rir: rirCode,
+    amrap: amrap,
+  );
+}
+
+/// Четырёхдневная волна: нагрузка растёт к третьему дню, затем разгрузка.
 List<CycleDay> waveCycleDays() => [
+      CycleDay([
+        waveCycleSet(10, 5),
+        waveCycleSet(9, 4),
+        waveCycleSet(8, 3, amrap: true),
+      ]),
+      CycleDay([
+        waveCycleSet(8, 4),
+        waveCycleSet(7, 3),
+        waveCycleSet(6, 1, amrap: true),
+      ]),
+      CycleDay([
+        waveCycleSet(6, 3),
+        waveCycleSet(5, 1, amrap: true),
+        waveCycleSet(4, 0),
+      ]),
+      CycleDay([
+        CycleSet(pct: 50, reps: 12, rir: 5),
+        CycleSet(pct: 50, reps: 12, rir: 5),
+        CycleSet(pct: 50, reps: 12, rir: 5),
+      ]),
+    ];
+
+/// Четырёхдневная волна до AMRAP в последнем подходе первого дня.
+List<CycleDay> previousWaveCycleDaysV4() => [
+      CycleDay([
+        CycleSet(pct: 68.8, reps: 10, rir: 5),
+        CycleSet(pct: 74.1, reps: 9, rir: 4),
+        CycleSet(pct: 76.9, reps: 8, rir: 3),
+      ]),
+      CycleDay([
+        CycleSet(pct: 75.1, reps: 8, rir: 4),
+        CycleSet(pct: 77.8, reps: 7, rir: 3),
+        CycleSet(pct: 82.3, reps: 6, rir: 1, amrap: true),
+      ]),
+      CycleDay([
+        CycleSet(pct: 79.0, reps: 6, rir: 3),
+        CycleSet(pct: 84.4, reps: 5, rir: 1, amrap: true),
+        CycleSet(pct: 88.9, reps: 4, rir: 0),
+      ]),
+      CycleDay([
+        CycleSet(pct: 50, reps: 12, rir: 5),
+        CycleSet(pct: 50, reps: 12, rir: 5),
+        CycleSet(pct: 50, reps: 12, rir: 5),
+      ]),
+    ];
+
+/// Четырёхдневная волна до введения шкалы AMRAP.
+List<CycleDay> previousWaveCycleDaysV3() => [
+      CycleDay([
+        CycleSet(pct: 73.1, reps: 10, rir: 4),
+        CycleSet(pct: 76.2, reps: 9, rir: 3),
+        CycleSet(pct: 77.8, reps: 8, rir: 2, amrap: true),
+      ]),
+      CycleDay([
+        CycleSet(pct: 76.9, reps: 8, rir: 3),
+        CycleSet(pct: 79.0, reps: 7, rir: 2),
+        CycleSet(pct: 82.3, reps: 6, rir: 1, amrap: true),
+      ]),
+      CycleDay([
+        CycleSet(pct: 80.5, reps: 6, rir: 2),
+        CycleSet(pct: 84.4, reps: 5, rir: 1),
+        CycleSet(pct: 88.9, reps: 4, rir: 0, amrap: true),
+      ]),
+      CycleDay([
+        CycleSet(pct: 50, reps: 12, rir: 4),
+        CycleSet(pct: 50, reps: 12, rir: 4),
+        CycleSet(pct: 50, reps: 12, rir: 4),
+      ]),
+    ];
+
+/// Прежняя пятидневная волна с повторением второго дня.
+List<CycleDay> previousWaveCycleDaysV2() => [
       for (final day in [
         [(60.0, 7, 5, false), (66.0, 7, 4, false), (74.0, 7, 3, true)],
         [(67.5, 5, 4, false), (75.0, 5, 3, false), (82.0, 5, 2, true)],
@@ -923,7 +1041,10 @@ List<CycleDay> legacyWaveCycleDays() => [
 
 bool hasLegacyWaveCycleDays(Cycle c) =>
     cycleDaysEqual(c, legacyWaveCycleDays()) ||
-    cycleDaysEqual(c, previousWaveCycleDays());
+    cycleDaysEqual(c, previousWaveCycleDays()) ||
+    cycleDaysEqual(c, previousWaveCycleDaysV2()) ||
+    cycleDaysEqual(c, previousWaveCycleDaysV3()) ||
+    cycleDaysEqual(c, previousWaveCycleDaysV4());
 
 List<CycleDay> defaultCycleDays(String exerciseName) =>
     mainCycleExercises.contains(exerciseName) ? tmpl531days() : waveCycleDays();
@@ -931,18 +1052,74 @@ List<CycleDay> defaultCycleDays(String exerciseName) =>
 String rirLabel(int code) => switch (code) {
       -1 => '',
       0 => 'отказ',
-      5 => 'RIR 5+',
-      6 => '10+',
-      _ => 'RIR $code',
+      1 || 2 => 'AMRAP',
+      3 => 'RIR 3+',
+      4 => 'RIR 5+',
+      5 => 'лёгк',
+      _ => 'размин',
     };
 
-double epley(double w, int r) => w * (1 + r / 30);
-double roundDownToStep(double v, double step) =>
-    step <= 0 ? 0 : (v / step).floor() * step;
-double calcTM(double w, int r) => (w * (1 + r / 30)).roundToDouble();
+double _mean(List<double> values) =>
+    values.reduce((a, b) => a + b) / values.length;
 
-/// Обратный расчёт Эпли: сколько повторений останется после выполненных.
-/// Целое число повторений включает текущее; поэтому 100×5 при ТМ 130 даёт RIR 5+.
+/// Мультипликативный коэффициент 1ПМ: среднее семи формул на малых
+/// повторениях и консервативная группа на высоких.
+double rmFactor(int reps) {
+  if (reps <= 1) return 1;
+  final r = reps.toDouble();
+  final all = _mean([
+    1 + r / 30, // Эпли
+    36 / (37 - r), // Брзыцкий
+    100 / (101.3 - 2.67123 * r), // Лэндер
+    pow(r, 0.10).toDouble(), // Ломбарди
+    100 / (52.2 + 41.9 * exp(-0.055 * r)), // Мэйхью
+    1 + 0.025 * r, // О'Коннор
+    100 / (48.8 + 53.8 * exp(-0.075 * r)), // Уотен
+  ]);
+  if (reps <= 6) return all;
+  final conservative = _mean([
+    pow(r, 0.10).toDouble(),
+    1 + 0.025 * r,
+    100 / (52.2 + 41.9 * exp(-0.055 * r)),
+  ]);
+  if (reps >= 12) return conservative;
+  final t = (reps - 6) / 6;
+  return all + (conservative - all) * t;
+}
+
+double estimateOneRm(double weight, int reps) =>
+    weight <= 0 || reps <= 0 ? 0 : weight * rmFactor(reps);
+
+double weightForReps(double oneRm, int reps) =>
+    oneRm <= 0 || reps <= 0 ? 0 : oneRm / rmFactor(reps);
+
+double roundToStep(double value, double step) => step <= 0
+    ? value
+    : ((value / step).round() * step * 100).roundToDouble() / 100;
+
+double calcTM(double weight, int reps) => estimateOneRm(weight, reps);
+
+int estimateMaxReps(double trainingMax, double weight) {
+  if (trainingMax <= 0 || weight <= 0) return 0;
+  final ratio = trainingMax / weight;
+  if (ratio <= 1) return 1;
+  for (var reps = 2; reps <= 80; reps++) {
+    if (rmFactor(reps) > ratio + 1e-9) return reps - 1;
+  }
+  return 80;
+}
+
+int rirCodeFromReps(int reps) {
+  if (reps <= 0) return 0;
+  if (reps <= 2) return 1;
+  if (reps <= 4) return 3;
+  if (reps <= 9) return 4;
+  return 5; // «Разминка» выбирается только пользователем вручную.
+}
+
+int rirRepsForCode(int code) => const [0, 1, 1, 3, 5, 10, 10][code.clamp(0, 6)];
+
+/// Обратный расчёт: максимум повторений при весе минус выполненные.
 int calculateRir({
   required double trainingMax,
   required double weight,
@@ -950,22 +1127,10 @@ int calculateRir({
   int fallback = 0,
 }) {
   if (trainingMax <= 0 || weight <= 0 || reps <= 0) return fallback;
-  // Малая погрешность double не должна превращать ровно 10 повторений в 9.
-  final estimatedMaxReps = (30 * (trainingMax / weight - 1) + 1e-9).floor() + 1;
-  return (estimatedMaxReps - reps).clamp(0, 6);
+  return rirCodeFromReps(estimateMaxReps(trainingMax, weight) - reps);
 }
 
-int cycleSetRir(Cycle c, CycleSet s) {
-  // Процентный шаблон несёт авторский целевой RIR. Вес, введённый вручную,
-  // и нестандартные изменения пересчитываются универсальным калькулятором.
-  if (s.pct != null && s.w == null) return s.rir.clamp(0, 6);
-  return calculateRir(
-    trainingMax: c.tm,
-    weight: setWeight(c, s),
-    reps: s.rirReps ?? s.reps,
-    fallback: s.rir,
-  );
-}
+int cycleSetRir(Cycle c, CycleSet s) => s.rir.clamp(0, 6);
 
 /// Гантели — 2 кг, тяжёлые базовые движения — 5 кг, остальные — 2,5 кг.
 double defaultStep(String name) {

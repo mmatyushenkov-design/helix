@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import '../models/models.dart';
 import '../theme.dart';
 
+String languageForLocale(Locale locale) =>
+    locale.languageCode == 'ru' ? 'ru' : 'en';
+
 class FinishResult {
   final double oldTm;
   final double step;
@@ -17,9 +20,15 @@ class AppState extends ChangeNotifier {
   final Map<String, List<DiaryEntry>> log = {};
   Color accent = AppColors.accentOrange;
   String language = 'ru';
+  String interfaceSize = 'standard';
   WeightUnit weightUnit = WeightUnit.kg;
   DistanceUnit distanceUnit = DistanceUnit.km;
+  int amrapNoticeCount = 0;
+  bool get amrapNoticeShown => amrapNoticeCount > 0;
+  set amrapNoticeShown(bool value) => amrapNoticeCount = value ? 1 : 0;
   int tabIndex = 0;
+  String? lastAddedEntryId;
+  DateTime? lastAddedEntryDate;
 
   /// Чистое начальное состояние новой установки: стандартный каталог
   /// упражнений остаётся, а дневник, циклы и программы пусты.
@@ -182,6 +191,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setInterfaceSize(String value) {
+    interfaceSize = value == 'large' ? 'large' : 'standard';
+    notifyListeners();
+  }
+
   void goToTab(int i) {
     if (tabIndex == i) return;
     tabIndex = i;
@@ -189,6 +203,11 @@ class AppState extends ChangeNotifier {
   }
 
   void touch() => notifyListeners();
+
+  void dismissAmrapNotice() {
+    if (amrapNoticeCount < 2) amrapNoticeCount++;
+    notifyListeners();
+  }
 
   Exercise saveExercise(Exercise exercise) {
     final index = exercises.indexWhere((e) => e.id == exercise.id);
@@ -222,7 +241,7 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
-  Cycle addCycle(String exerciseIdOrName) {
+  Cycle addCycle(String exerciseIdOrName, {CycleTemplateKind? template}) {
     final exercise =
         exerciseById(exerciseIdOrName) ?? exerciseByName(exerciseIdOrName);
     if (exercise == null) throw ArgumentError('Неизвестное упражнение');
@@ -230,6 +249,10 @@ class AppState extends ChangeNotifier {
       throw ArgumentError(
           'Силовой цикл доступен только для формата «вес + повторения»');
     }
+    final kind = template ??
+        (mainCycleExercises.contains(exercise.nameRu)
+            ? CycleTemplateKind.wendler
+            : CycleTemplateKind.wave);
     final c = Cycle(
       exerciseId: exercise.id,
       name: exercise.nameRu,
@@ -237,7 +260,11 @@ class AppState extends ChangeNotifier {
       bestR: 0,
       tm: 0,
       step: exercise.defaultStepKg,
-      days: defaultCycleDays(exercise.nameRu),
+      days: switch (kind) {
+        CycleTemplateKind.wave => waveCycleDays(),
+        CycleTemplateKind.wendler => tmpl531days(),
+        CycleTemplateKind.custom => <CycleDay>[],
+      },
     );
     cycles.add(c);
     notifyListeners();
@@ -302,6 +329,64 @@ class AppState extends ChangeNotifier {
         rir: previousSet.rir,
         durationSec: previousSet.durationSec,
         distanceM: previousSet.distanceM);
+  }
+
+  DiarySet? heaviestSetLastMonth(Cycle cycle, {DateTime? now}) {
+    final end = now ?? DateTime.now();
+    final today = DateTime(end.year, end.month, end.day);
+    final cutoff = today.subtract(const Duration(days: 30));
+    DiarySet? best;
+    for (final MapEntry(key: key, value: entries) in log.entries) {
+      final date = DateTime.tryParse(key);
+      if (date == null || date.isBefore(cutoff) || date.isAfter(today)) {
+        continue;
+      }
+      for (final entry in entries) {
+        if (entry.recordFormat != RecordFormat.weightReps ||
+            (entry.exerciseId != cycle.exerciseId &&
+                !(entry.exerciseId.isEmpty && entry.name == cycle.name))) {
+          continue;
+        }
+        for (final set in entry.sets) {
+          if (!set.planned && (best == null || set.w > best.w)) best = set;
+        }
+      }
+    }
+    return best;
+  }
+
+  int completedCycleStreak(Cycle cycle, {DateTime? now}) {
+    final end = now ?? DateTime.now();
+    final today = DateTime(end.year, end.month, end.day);
+    final activities = <(DateTime, DiaryEntry)>[];
+    for (final MapEntry(key: key, value: entries) in log.entries) {
+      final date = DateTime.tryParse(key);
+      if (date == null || date.isAfter(today)) continue;
+      for (final entry in entries) {
+        if (entry.exerciseId == cycle.exerciseId ||
+            (entry.exerciseId.isEmpty && entry.name == cycle.name)) {
+          activities.add((date, entry));
+        }
+      }
+    }
+    if (activities.isEmpty) return 0;
+    activities.sort((a, b) => a.$1.compareTo(b.$1));
+    if (today.difference(activities.last.$1).inDays > 14) return 0;
+
+    var completed = 0;
+    DateTime? previous;
+    for (final (date, entry) in activities) {
+      if (previous != null && date.difference(previous).inDays > 14) {
+        completed = 0;
+      }
+      if (entry.done &&
+          entry.cycleId == cycle.id &&
+          entry.dayIdx == cycle.days.length - 1) {
+        completed++;
+      }
+      previous = date;
+    }
+    return completed;
   }
 
   /// Последний сохранённый подход показывается рядом с расчётным максимумом.
@@ -375,11 +460,21 @@ class AppState extends ChangeNotifier {
       sets: presetSets ?? [],
     );
     entriesOf(date).add(e);
-    if (notify) notifyListeners();
+    if (notify) {
+      lastAddedEntryId = e.id;
+      lastAddedEntryDate = DateTime(date.year, date.month, date.day);
+      notifyListeners();
+    }
     return e;
   }
 
+  void consumeLastAddedEntry() {
+    lastAddedEntryId = null;
+    lastAddedEntryDate = null;
+  }
+
   void startCycleDay(Cycle c) {
+    if (c.days.isEmpty) return;
     addEntry(
       DateTime.now(),
       c.name,
@@ -450,7 +545,7 @@ class AppState extends ChangeNotifier {
     e.done = true;
     FinishResult? res;
     final c = cycleById(e.cycleId);
-    if (c != null && e.dayIdx == c.curDay) {
+    if (c != null && c.days.isNotEmpty && e.dayIdx == c.curDay) {
       if (c.curDay >= c.days.length - 1) {
         res = FinishResult(c.tm, c.step);
         _bump(c, 1);
@@ -464,6 +559,14 @@ class AppState extends ChangeNotifier {
     return res;
   }
 
+  void keepCycleWeight(DiaryEntry e) {
+    final c = cycleById(e.cycleId);
+    if (c == null || !e.bumped) return;
+    _bump(c, -1);
+    e.bumped = false;
+    notifyListeners();
+  }
+
   void undoFinish(DiaryEntry e) {
     e.done = false;
     final c = cycleById(e.cycleId);
@@ -472,7 +575,8 @@ class AppState extends ChangeNotifier {
         _bump(c, -1);
         c.curDay = e.dayIdx!;
         e.bumped = false;
-      } else if (c.curDay == (e.dayIdx ?? -2) + 1) {
+      } else if (c.curDay == (e.dayIdx ?? -2) + 1 ||
+          (c.curDay == 0 && e.dayIdx == c.days.length - 1)) {
         c.curDay = e.dayIdx!;
       }
     }
@@ -486,7 +590,8 @@ class AppState extends ChangeNotifier {
       if (e.bumped) {
         _bump(c, -1);
         c.curDay = e.dayIdx!;
-      } else if (c.curDay == (e.dayIdx ?? -2) + 1) {
+      } else if (c.curDay == (e.dayIdx ?? -2) + 1 ||
+          (c.curDay == 0 && e.dayIdx == c.days.length - 1)) {
         c.curDay = e.dayIdx!;
       }
     }
@@ -501,6 +606,9 @@ class AppState extends ChangeNotifier {
         'log': log.map((k, v) => MapEntry(k, [for (final e in v) e.toJson()])),
         'accent': accent.toARGB32(),
         'language': language,
+        'interfaceSize': interfaceSize,
+        'amrapNoticeShown': amrapNoticeShown,
+        'amrapNoticeCount': amrapNoticeCount,
         'weightUnit': weightUnit.name,
         'distanceUnit': distanceUnit.name,
       };
@@ -614,6 +722,10 @@ class AppState extends ChangeNotifier {
     // Единый фирменный акцент; старые пользовательские цвета игнорируем.
     accent = AppColors.accentOrange;
     language = j['language'] as String? ?? 'ru';
+    interfaceSize = j['interfaceSize'] as String? ?? 'standard';
+    amrapNoticeCount = ((j['amrapNoticeCount'] as num?)?.toInt() ??
+            ((j['amrapNoticeShown'] as bool? ?? false) ? 1 : 0))
+        .clamp(0, 2);
     weightUnit = WeightUnit.values.firstWhere((u) => u.name == j['weightUnit'],
         orElse: () => WeightUnit.kg);
     distanceUnit = DistanceUnit.values.firstWhere(

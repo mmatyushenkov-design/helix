@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/models.dart';
@@ -19,12 +21,79 @@ class SetSheetResult {
       {this.set, this.deleted = false, this.tm, this.bestW, this.bestR});
 }
 
+class _AmrapNoticeDialog extends StatefulWidget {
+  const _AmrapNoticeDialog();
+
+  @override
+  State<_AmrapNoticeDialog> createState() => _AmrapNoticeDialogState();
+}
+
+class _AmrapNoticeDialogState extends State<_AmrapNoticeDialog> {
+  int _seconds = 5;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) return;
+      setState(() => _seconds--);
+      if (_seconds == 0) timer.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      key: const Key('amrap-notice'),
+      backgroundColor: AppColors.surface2,
+      title: const Text('AMRAP',
+          style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w800)),
+      content: const Text(
+        'Столько повторений, сколько получилось сделать, не нарушая технику и темп выполнения упражнения.',
+        style: TextStyle(color: AppColors.text, fontSize: 15, height: 1.35),
+      ),
+      actions: [
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton(
+            key: const Key('amrap-notice-dismiss'),
+            onPressed: _seconds == 0
+                ? () {
+                    appState.dismissAmrapNotice();
+                    Navigator.pop(context);
+                  }
+                : null,
+            style: FilledButton.styleFrom(
+              backgroundColor: appState.accent,
+              foregroundColor: Colors.black,
+              disabledBackgroundColor: AppColors.border,
+              disabledForegroundColor: AppColors.textDim,
+            ),
+            child: Text(_seconds == 0
+                ? 'Больше не показывать'
+                : 'Больше не показывать ($_seconds)'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 Future<SetSheetResult?> showSetSheet(
   BuildContext context, {
   required SetSheetMode mode,
   Cycle? cycle,
   CycleSet? initial,
   RecordFormat format = RecordFormat.weightReps,
+  String? exerciseName,
+  int? setIndex,
 }) {
   return showModalBottomSheet<SetSheetResult>(
     context: context,
@@ -35,8 +104,14 @@ Future<SetSheetResult?> showSetSheet(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (_) => SafeArea(
       top: false,
-      child:
-          _SetSheet(mode: mode, cycle: cycle, initial: initial, format: format),
+      child: _SetSheet(
+        mode: mode,
+        cycle: cycle,
+        initial: initial,
+        format: format,
+        exerciseName: exerciseName,
+        setIndex: setIndex,
+      ),
     ),
   );
 }
@@ -48,8 +123,16 @@ class _SetSheet extends StatefulWidget {
   final Cycle? cycle;
   final CycleSet? initial;
   final RecordFormat format;
-  const _SetSheet(
-      {required this.mode, this.cycle, this.initial, required this.format});
+  final String? exerciseName;
+  final int? setIndex;
+  const _SetSheet({
+    required this.mode,
+    this.cycle,
+    this.initial,
+    required this.format,
+    this.exerciseName,
+    this.setIndex,
+  });
 
   @override
   State<_SetSheet> createState() => _SetSheetState();
@@ -70,14 +153,13 @@ class _SetSheetState extends State<_SetSheet> {
   int _rirIdx = 2;
   int? _rirReps;
   bool _amrap = false;
+  bool _showCalculator = false;
+  bool _rirManual = false;
 
   bool get _isCycle =>
       widget.mode == SetSheetMode.editCycle ||
       widget.mode == SetSheetMode.newCycleSet;
   bool get _isTm => widget.mode == SetSheetMode.tmCalc;
-  bool get _isNew =>
-      widget.mode == SetSheetMode.newCycleSet ||
-      widget.mode == SetSheetMode.newSet;
   bool get _canDelete =>
       widget.mode == SetSheetMode.editCycle ||
       widget.mode == SetSheetMode.editSet;
@@ -129,6 +211,20 @@ class _SetSheetState extends State<_SetSheet> {
       _pctBuf = '75';
       _distBuf = '5';
     }
+    if (s != null && rirScaleIndex(_rirIdx) == 1) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showAmrapNotice();
+      });
+    }
+  }
+
+  void _showAmrapNotice() {
+    if (_isTm || appState.amrapNoticeCount >= 2) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _AmrapNoticeDialog(),
+    );
   }
 
   double _num(String s) => double.tryParse(s.replaceAll(',', '.')) ?? 0;
@@ -204,7 +300,8 @@ class _SetSheetState extends State<_SetSheet> {
           _approxW = false;
         }
         if (t == _Field.reps) _rirReps = null;
-        if (t == _Field.pct || t == _Field.weight || t == _Field.reps) {
+        if (!_rirManual &&
+            (t == _Field.pct || t == _Field.weight || t == _Field.reps)) {
           _rirIdx = calculateRir(
             trainingMax: c.tm,
             weight: appState.weightToKg(_num(_wBuf)),
@@ -218,9 +315,9 @@ class _SetSheetState extends State<_SetSheet> {
 
   double get _tmResult {
     final reps = (int.tryParse(_rBuf) ?? 0).clamp(0, 25);
-    final estimated = epley(appState.weightToKg(_num(_wBuf)), reps);
-    return roundDownToStep(
-        estimated * (1 - reps / 100), widget.cycle?.step ?? 2.5);
+    final weight = appState.weightToKg(_num(_wBuf));
+    if (reps == 1) return weight;
+    return roundToStep(estimateOneRm(weight, reps), widget.cycle?.step ?? 2.5);
   }
 
   void _dismissKeypad() {
@@ -316,6 +413,129 @@ class _SetSheetState extends State<_SetSheet> {
         ),
       );
 
+  Widget _title() {
+    if (_isTm) {
+      return const Text('Введите свой лучший подход',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800));
+    }
+    final name = widget.exerciseName ?? widget.cycle?.name ?? 'Упражнение';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('$name:',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 2),
+              Text('Подход ${(widget.setIndex ?? 0) + 1}',
+                  style:
+                      const TextStyle(fontSize: 13, color: AppColors.textDim)),
+            ],
+          ),
+        ),
+        if (_format.usesWeight && _format.usesReps)
+          Container(
+            key: const Key('calculator-button'),
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: AppColors.surface2,
+              border: Border.all(
+                  color: _showCalculator
+                      ? Theme.of(context).colorScheme.primary
+                      : AppColors.border),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: IconButton(
+              onPressed: () {
+                hapticTick();
+                setState(() => _showCalculator = !_showCalculator);
+              },
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              tooltip: 'Таблица весов',
+              icon: Icon(
+                _showCalculator ? Icons.calculate : Icons.calculate_outlined,
+                size: 21,
+                color: _showCalculator
+                    ? Theme.of(context).colorScheme.primary
+                    : AppColors.textDim,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _rmTable() {
+    final weight = appState.weightToKg(_num(_wBuf));
+    final reps = int.tryParse(_rBuf) ?? 0;
+    final max = estimateOneRm(weight, reps);
+    String value(int r) => max <= 0
+        ? '—'
+        : '~${weightForReps(max, r).round()} ${appState.weightLabel}';
+    Widget cell(String text,
+        {bool dim = false, bool center = false, bool divider = false}) {
+      return Container(
+        decoration: BoxDecoration(
+          border: Border(
+            right: center
+                ? const BorderSide(color: AppColors.textDim, width: 1.4)
+                : BorderSide.none,
+          ),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: divider
+                  ? const BorderSide(color: AppColors.border, width: 0.7)
+                  : BorderSide.none,
+            ),
+          ),
+          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+          child: Center(
+            child: Text(text,
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: dim ? FontWeight.w500 : FontWeight.w700,
+                    color: dim ? AppColors.textDim : AppColors.text)),
+          ),
+        ),
+      );
+    }
+
+    TableRow row(List<String> values,
+        {bool dim = false, bool divider = false}) {
+      return TableRow(children: [
+        for (var i = 0; i < values.length; i++)
+          cell(values[i], dim: dim, center: i == 1, divider: divider),
+      ]);
+    }
+
+    return Container(
+      key: const Key('rm-table'),
+      margin: const EdgeInsets.only(top: 14),
+      decoration: BoxDecoration(
+        color: AppColors.surface2,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Table(
+        children: [
+          row(const ['Повт.', 'Вес', 'Повт.', 'Вес'], dim: true, divider: true),
+          for (var i = 1; i <= 10; i++)
+            row(['$i', value(i), '${i + 10}', value(i + 10)], divider: i < 10),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = Theme.of(context).colorScheme.primary;
@@ -330,12 +550,25 @@ class _SetSheetState extends State<_SetSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                _isTm
-                    ? 'Введите свой лучший подход'
-                    : (_isNew ? 'Новый подход' : 'Изменить подход'),
-                style:
-                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              _title(),
+              AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.08),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: _showCalculator ? _rmTable() : const SizedBox.shrink(),
+                ),
               ),
               const SizedBox(height: 14),
               Row(
@@ -385,21 +618,24 @@ class _SetSheetState extends State<_SetSheet> {
                           padding: const EdgeInsets.only(top: 16),
                           child: Column(
                             children: [
-                              Text(rirTexts[_rirIdx],
+                              Text(rirText(_rirIdx),
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w800,
-                                      color: scaleColors[_rirIdx])),
+                                      color: rirScaleColor(_rirIdx))),
                               const SizedBox(height: 12),
                               RirSlider(
-                                  index: _rirIdx,
-                                  onChanged: (i) =>
-                                      setState(() => _rirIdx = i)),
-                              const SizedBox(height: 12),
-                              const Text(
-                                  'Сколько повторений осталось в запасе?',
-                                  style: TextStyle(
-                                      fontSize: 12, color: AppColors.textDim)),
+                                index: _rirIdx,
+                                onChanged: (i) {
+                                  setState(() {
+                                    _rirIdx = i;
+                                    if (_isCycle) _amrap = i == 1;
+                                    _rirManual = true;
+                                  });
+                                  if (i == 1) _showAmrapNotice();
+                                },
+                              ),
                             ],
                           ),
                         ),

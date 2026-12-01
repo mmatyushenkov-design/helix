@@ -37,8 +37,9 @@ class WorkoutTrackerApp extends StatelessWidget {
           GlobalCupertinoLocalizations.delegate,
         ],
         theme: AppTheme.dark(accent: appState.accent),
-        builder: (context, child) =>
-            HapticTapScope(child: child ?? const SizedBox.shrink()),
+        builder: (context, child) => HapticTapScope(
+          child: child ?? const SizedBox.shrink(),
+        ),
         home: switch (Uri.base.queryParameters['screen']) {
           'stats' => const StatsListScreen(),
           'stats-detail' => Builder(builder: (context) {
@@ -90,10 +91,10 @@ class _MainShellState extends State<MainShell> {
       _programmatic = true;
       _controller
           .animateToPage(
-        appState.tabIndex,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeInOut,
-      )
+            appState.tabIndex,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
+          )
           .whenComplete(() => _programmatic = false);
     }
   }

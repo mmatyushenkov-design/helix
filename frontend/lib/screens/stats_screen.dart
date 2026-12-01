@@ -60,8 +60,7 @@ SessionMetrics? sessionMetrics(String date, DiaryEntry e) {
     date: date,
     format: e.recordFormat,
     e1rm: e.recordFormat == RecordFormat.weightReps
-        ? maxDouble(
-            e1rmSets.map((s) => s.w * (1 + (s.reps + s.rir.clamp(0, 6)) / 30)))
+        ? maxDouble(e1rmSets.map((s) => estimateOneRm(s.w, s.reps)))
         : 0,
     maxWeight: maxDouble(sets.map((s) => s.w)),
     volume: e.recordFormat == RecordFormat.weightReps
@@ -195,7 +194,7 @@ class _StatsListScreenState extends State<StatsListScreen> {
       return appState.exerciseName(a).compareTo(appState.exerciseName(b));
     });
     final body = ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.all(appState.interfaceSize == 'standard' ? 8 : 16),
       children: [
         if (widget.embedded)
           Padding(
@@ -223,7 +222,8 @@ class _StatsListScreenState extends State<StatsListScreen> {
           Text(tr('noData'), style: const TextStyle(color: AppColors.textDim)),
         for (final id in ids)
           Container(
-            margin: const EdgeInsets.only(bottom: 8),
+            margin: EdgeInsets.only(
+                bottom: appState.interfaceSize == 'standard' ? 6 : 8),
             decoration: BoxDecoration(
               color: AppColors.surface,
               border: Border.all(color: AppColors.border),
@@ -235,8 +235,9 @@ class _StatsListScreenState extends State<StatsListScreen> {
                   builder: (_) => StatsDetailScreen(
                       exerciseId: id, name: appState.exerciseName(id)))),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+                padding: EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: appState.interfaceSize == 'standard' ? 10 : 15),
                 child: Row(
                   children: [
                     Expanded(
@@ -305,7 +306,7 @@ class _StatsDetailScreenState extends State<StatsDetailScreen> {
     return Scaffold(
       appBar: AppBar(leading: const BackButton(), title: Text(widget.name)),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(appState.interfaceSize == 'standard' ? 8 : 16),
         children: [
           Row(
             children: [
@@ -383,7 +384,7 @@ class _StatsDetailScreenState extends State<StatsDetailScreen> {
                   LayoutBuilder(
                     builder: (context, cons) => CustomPaint(
                       size: Size(cons.maxWidth, cons.maxWidth * 200 / 360),
-                      painter: _ChartPainter(
+                      painter: MetricChartPainter(
                           points: points, metric: metric, accent: accent),
                     ),
                   ),
@@ -554,7 +555,8 @@ class _StatsDetailScreenState extends State<StatsDetailScreen> {
           final ago = start.difference(date).inDays;
           return Container(
             margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(16),
+            padding:
+                EdgeInsets.all(appState.interfaceSize == 'standard' ? 8 : 16),
             decoration: BoxDecoration(
               color: AppColors.surface,
               border: Border.all(color: AppColors.border),
@@ -593,24 +595,41 @@ class _StatsDetailScreenState extends State<StatsDetailScreen> {
   }
 }
 
-class _ChartPainter extends CustomPainter {
+class MetricChartPainter extends CustomPainter {
   final List<SessionMetrics> points;
+  final List<SessionMetrics> forecast;
   final String metric;
   final Color accent;
-  const _ChartPainter(
-      {required this.points, required this.metric, required this.accent});
+  const MetricChartPainter({
+    required this.points,
+    required this.metric,
+    required this.accent,
+    this.forecast = const [],
+  });
+
+  @visibleForTesting
+  static double pointX(int index, int count) {
+    const width = 360.0, left = 36.0, right = 8.0;
+    return count == 1
+        ? (left + width - right) / 2
+        : left + index * (width - left - right) / (count - 1);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (points.isEmpty) return;
+    if (points.isEmpty && forecast.isEmpty) return;
     canvas.scale(size.width / 360);
     const width = 360.0,
         height = 200.0,
         left = 36.0,
         right = 8.0,
-        top = 8.0,
+        top = 26.0,
         bottom = 20.0;
-    final values = [for (final p in points) metricValue(p, metric)];
+    // Первая прогнозная точка совпадает с текущей тренировкой: рисуем её один раз.
+    final shownForecast =
+        points.isNotEmpty && forecast.isNotEmpty ? forecast.skip(1) : forecast;
+    final allPoints = [...points, ...shownForecast];
+    final values = [for (final p in allPoints) metricValue(p, metric)];
     final min = values.reduce((a, b) => a < b ? a : b);
     final max = values.reduce((a, b) => a > b ? a : b);
     final range = max - min != 0
@@ -618,11 +637,7 @@ class _ChartPainter extends CustomPainter {
         : (max.abs() * 0.1 != 0 ? max.abs() * 0.1 : 1.0);
     final span = range / 0.5;
     final lo = min - span * 0.4, hi = max + span * 0.1;
-    double x(int i) =>
-        left +
-        (points.length == 1
-            ? (width - left - right) / 2
-            : i * (width - left - right) / (points.length - 1));
+    double x(int i) => pointX(i, allPoints.length);
     double y(double v) => top + (hi - v) / (hi - lo) * (height - top - bottom);
     final spread = hi - lo;
     final ladder = metric == 'vol' || metric == 'time' || metric == 'maxdur'
@@ -657,16 +672,23 @@ class _ChartPainter extends CustomPainter {
       }
     }
     final indexes = <int>{
-      0,
-      ((points.length - 1) * .25).round(),
-      ((points.length - 1) * .5).round(),
-      ((points.length - 1) * .75).round(),
-      points.length - 1
+      if (points.isNotEmpty) ...[
+        0,
+        ((points.length - 1) * .25).round(),
+        ((points.length - 1) * .5).round(),
+        ((points.length - 1) * .75).round(),
+        points.length - 1,
+      ],
     };
     for (final i in indexes) {
       final date = points[i].date;
       _text(canvas, '${date.substring(8, 10)}.${date.substring(5, 7)}',
           Offset(x(i), height - 8), style,
+          center: true);
+    }
+    for (var i = 0; i < shownForecast.length; i++) {
+      _text(
+          canvas, 'д.${i + 1}', Offset(x(points.length + i), height - 8), style,
           center: true);
     }
     final path = Path();
@@ -687,6 +709,33 @@ class _ChartPainter extends CustomPainter {
     for (var i = 0; i < points.length; i++) {
       canvas.drawCircle(Offset(x(i), y(values[i])), 4, Paint()..color = accent);
     }
+    if (shownForecast.isNotEmpty) {
+      final forecastPath = Path();
+      final start = points.isEmpty ? 0 : points.length - 1;
+      for (var i = start; i < allPoints.length; i++) {
+        final point = Offset(x(i), y(values[i]));
+        if (i == start) {
+          forecastPath.moveTo(point.dx, point.dy);
+        } else {
+          forecastPath.lineTo(point.dx, point.dy);
+        }
+      }
+      final forecastPaint = Paint()
+        ..color = AppColors.textDim
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke;
+      canvas.drawPath(forecastPath, forecastPaint);
+      for (var i = points.length; i < allPoints.length; i++) {
+        canvas.drawCircle(Offset(x(i), y(values[i])), 3, forecastPaint);
+      }
+    }
+    const valueStyle = TextStyle(
+        fontSize: 8, fontWeight: FontWeight.w600, color: AppColors.textDim);
+    for (var i = 0; i < allPoints.length; i++) {
+      _text(canvas, formatMetric(values[i], metric),
+          Offset(x(i), y(values[i]) - 11), valueStyle,
+          center: true);
+    }
   }
 
   void _text(Canvas canvas, String value, Offset at, TextStyle style,
@@ -704,6 +753,9 @@ class _ChartPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ChartPainter old) =>
-      old.points != points || old.metric != metric || old.accent != accent;
+  bool shouldRepaint(MetricChartPainter old) =>
+      old.points != points ||
+      old.forecast != forecast ||
+      old.metric != metric ||
+      old.accent != accent;
 }

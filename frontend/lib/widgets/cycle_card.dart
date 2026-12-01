@@ -24,7 +24,9 @@ class _CycleCardState extends State<CycleCard>
   static const double chipGap = 6;
   static const double panelGap = 8; // зазор между рядом чипов и панелью
 
-  late int _sel = widget.cycle.curDay.clamp(0, widget.cycle.days.length - 1);
+  late int _sel = widget.cycle.days.isEmpty
+      ? 0
+      : widget.cycle.curDay.clamp(0, widget.cycle.days.length - 1);
   late int _prev = _sel;
   late int _lastCurDay = widget.cycle.curDay;
 
@@ -116,9 +118,105 @@ class _CycleCardState extends State<CycleCard>
         builder: (_) => CycleEditScreen(cycle: widget.cycle)));
   }
 
+  Widget _header(Cycle c) {
+    final best = appState.heaviestSetLastMonth(c);
+    final bestText = best == null
+        ? '—'
+        : '${fmtW(appState.weightFromKg(best.w))}×${best.reps}';
+    final streak = appState.completedCycleStreak(c);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                key: const Key('cycle-streak-flame'),
+                padding: const EdgeInsets.only(top: 1),
+                child: streak == 0
+                    ? const Icon(Icons.local_fire_department,
+                        size: 18, color: Colors.grey)
+                    : FlameLabel(text: '$streak'),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(
+                      left: appState.interfaceSize == 'standard' ? 4 : 0),
+                  child: Text(
+                    appState.exerciseName(c.exerciseId, c.name),
+                    softWrap: true,
+                    style: const TextStyle(
+                        fontSize: 17, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        ShaderMask(
+          key: const Key('cycle-metrics-gradient'),
+          shaderCallback: (r) => const LinearGradient(
+            colors: [Color(0xFFFF9D45), Color(0xFFE05A2B)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ).createShader(r),
+          child: Text(
+            '${fmtW(appState.weightFromKg(c.tm))} ${appState.weightLabel} | $bestText',
+            maxLines: 1,
+            style: const TextStyle(
+                fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white),
+          ),
+        ),
+        Transform.translate(
+          offset: const Offset(4, -3),
+          child: SizedBox(
+            width: 28,
+            height: 24,
+            child: IconButton(
+              key: const Key('cycle-edit'),
+              onPressed: () => _openEditor(context),
+              padding: EdgeInsets.zero,
+              iconSize: 20,
+              color: AppColors.textDim,
+              tooltip: 'Изменить',
+              icon: const Icon(Icons.settings_outlined),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _emptyCard(BuildContext context) {
+    final c = widget.cycle;
+    return Container(
+      margin: EdgeInsets.only(
+          bottom: appState.interfaceSize == 'standard' ? 8 : 14),
+      padding: EdgeInsets.all(appState.interfaceSize == 'standard' ? 10 : 18),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border.all(color: AppColors.border),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _header(c),
+          const SizedBox(height: 10),
+          const Text('Добавьте первый день в редакторе цикла',
+              style: TextStyle(fontSize: 13, color: AppColors.textDim)),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = widget.cycle;
+    if (c.days.isEmpty) return _emptyCard(context);
     // внешнее изменение curDay (завершение/отмена в дневнике) — снапим выбор на текущий день
     if (c.curDay != _lastCurDay) {
       _lastCurDay = c.curDay;
@@ -130,8 +228,9 @@ class _CycleCardState extends State<CycleCard>
     final n = c.days.length;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(18),
+      margin: EdgeInsets.only(
+          bottom: appState.interfaceSize == 'standard' ? 8 : 14),
+      padding: EdgeInsets.all(appState.interfaceSize == 'standard' ? 10 : 18),
       decoration: BoxDecoration(
         color: AppColors.surface,
         border: Border.all(color: AppColors.border),
@@ -140,43 +239,12 @@ class _CycleCardState extends State<CycleCard>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // название + огонёк + бейдж
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 6,
-                  children: [
-                    Text(appState.exerciseName(c.exerciseId, c.name),
-                        style: const TextStyle(
-                            fontSize: 17, fontWeight: FontWeight.w700)),
-                    GestureDetector(
-                      onTap: () => _openEditor(context),
-                      child: FlameLabel(
-                          text:
-                              '${fmtW(appState.weightFromKg(c.tm))} ${appState.weightLabel} | ${fmtW(appState.weightFromKg(c.bestW))}×${c.bestR}'),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                    color: accentDim, borderRadius: BorderRadius.circular(20)),
-                child: Text('День ${c.curDay + 1} / $n',
-                    style: TextStyle(
-                        fontSize: 12,
-                        color: accent,
-                        fontWeight: FontWeight.w600)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
+          _header(c),
+          SizedBox(height: appState.interfaceSize == 'standard' ? 8 : 10),
           // чипы дней + шейка + панель подходов
           LayoutBuilder(builder: (context, cons) {
+            final standard = appState.interfaceSize == 'standard';
+            final panelPadding = standard ? 6.0 : 10.0;
             final w = cons.maxWidth;
             final chipW = (w - chipGap * (n - 1)) / n;
             final selLeft = _sel * (chipW + chipGap);
@@ -185,7 +253,7 @@ class _CycleCardState extends State<CycleCard>
 
             final panel = Container(
               width: double.infinity,
-              padding: const EdgeInsets.all(10),
+              padding: EdgeInsets.all(panelPadding),
               decoration: BoxDecoration(
                 color: accentDim,
                 borderRadius: BorderRadius.only(
@@ -205,7 +273,8 @@ class _CycleCardState extends State<CycleCard>
                   final toBigger = _sel >
                       _prev; // новые прилетают слева, старые уезжают вправо
                   // максимальный сдвиг — 1/5 ширины плашки подхода
-                  final tileW = (w - 20 - 8 * 3) / 4;
+                  final tileW =
+                      (w - panelPadding * 2 - (standard ? 4.0 : 8.0) * 3) / 4;
                   final maxDx = tileW / 5;
                   final dx = out
                       ? (toBigger ? maxDx : -maxDx) * p
@@ -214,7 +283,7 @@ class _CycleCardState extends State<CycleCard>
                     opacity: (out ? 1 - p : p).clamp(0.0, 1.0),
                     child: Transform.translate(
                       offset: Offset(dx, 0),
-                      child: SetFlow(sets: [
+                      child: SetFlow(cycle: true, sets: [
                         for (final s in c.days[dayIdx].sets)
                           SetBoxData(
                               w: setWeight(c, s),
@@ -283,43 +352,6 @@ class _CycleCardState extends State<CycleCard>
               ],
             );
           }),
-          const SizedBox(height: 14),
-          // кнопки
-          Row(children: [
-            Expanded(
-              child: SizedBox(
-                height: 44,
-                child: OutlinedButton(
-                  onPressed: () => _openEditor(context),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppColors.text,
-                    side: const BorderSide(color: AppColors.border),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('Изменить', style: TextStyle(fontSize: 13)),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: SizedBox(
-                height: 44,
-                child: FilledButton(
-                  onPressed: _start,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: accent,
-                    foregroundColor: Colors.black,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  child: const Text('Начать',
-                      style:
-                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                ),
-              ),
-            ),
-          ]),
         ],
       ),
     );
@@ -331,7 +363,8 @@ class _CycleCardState extends State<CycleCard>
         i < c.curDay; // пока без дневника: прошедшие дни — пропущенные
     final next = i == c.curDay && !sel;
     return GestureDetector(
-      onTap: () => _requestDay(i),
+      key: sel ? const Key('cycle-start-selected') : null,
+      onTap: sel ? _start : () => _requestDay(i),
       child: Container(
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -341,20 +374,28 @@ class _CycleCardState extends State<CycleCard>
                   ? Colors.transparent
                   : (next ? accent : AppColors.border)),
         ),
-        child: Text(
-          dayChipLabel(c, i),
-          maxLines: 1,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
-            color: sel
-                ? Colors.black
-                : (next
-                    ? accent
-                    : (missed ? const Color(0xFF666666) : AppColors.textDim)),
-            decoration: missed && !sel ? TextDecoration.lineThrough : null,
-          ),
-        ),
+        child: sel && c.days.length > 6
+            ? const Icon(Icons.arrow_forward, size: 18, color: Colors.black)
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  sel ? 'Начать!' : dayChipLabel(c, i),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
+                    color: sel
+                        ? Colors.black
+                        : (next
+                            ? accent
+                            : (missed
+                                ? const Color(0xFF666666)
+                                : AppColors.textDim)),
+                    decoration:
+                        missed && !sel ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ),
       ),
     );
   }

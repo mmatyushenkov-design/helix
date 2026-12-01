@@ -194,3 +194,10 @@ mockup/screens/
 # Local working materials
 imports/
 previews/
+
+# Local checks, scratch files and secondary Android toolchain
+.checks/
+.skill-edits/
+.tmp/
+.tmp_ui/
+.tools/

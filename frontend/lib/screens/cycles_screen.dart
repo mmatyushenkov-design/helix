@@ -7,9 +7,14 @@ import '../theme.dart';
 import '../widgets/cycle_card.dart';
 import 'cycle_edit_screen.dart';
 
-/// Выбор силового упражнения для нового цикла. Возвращает UUID упражнения.
-Future<String?> showExercisePicker(BuildContext context) {
-  return showModalBottomSheet<String>(
+typedef ExerciseCycleChoice = ({
+  String exerciseId,
+  CycleTemplateKind template,
+});
+
+/// Выбор упражнения и шаблона для нового цикла.
+Future<ExerciseCycleChoice?> showExercisePicker(BuildContext context) {
+  return showModalBottomSheet<ExerciseCycleChoice>(
     context: context,
     isScrollControlled: true,
     backgroundColor: AppColors.surface,
@@ -17,6 +22,51 @@ Future<String?> showExercisePicker(BuildContext context) {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
     builder: (_) => const _ExercisePicker(),
   );
+}
+
+List<MenuItemButton> _templateOptions(BuildContext context, String exerciseId) {
+  final maxWidth = MediaQuery.of(context).size.width - 56;
+  MenuItemButton option(String title, String subtitle, CycleTemplateKind kind) {
+    return MenuItemButton(
+      style: MenuItemButton.styleFrom(
+        shape: RoundedRectangleBorder(
+          side: const BorderSide(color: AppColors.border),
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
+      onPressed: () => Navigator.pop(
+        context,
+        (exerciseId: exerciseId, template: kind),
+      ),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title,
+                softWrap: true,
+                style: const TextStyle(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 3),
+            Text(subtitle,
+                softWrap: true,
+                style:
+                    const TextStyle(fontSize: 11.5, color: AppColors.textDim)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  return [
+    option('Волновая периодизация', 'оптимальна для роста мышц',
+        CycleTemplateKind.wave),
+    option(
+        'Цикл 5/3/1',
+        'рекомендуется только для прогрессии силовых в тяжёлых базовых упражнениях',
+        CycleTemplateKind.wendler),
+    option('Свой цикл', 'дни и подходы добавляются вручную',
+        CycleTemplateKind.custom),
+  ];
 }
 
 class _ExercisePicker extends StatefulWidget {
@@ -91,7 +141,8 @@ class _ExercisePickerState extends State<_ExercisePicker> {
           child: Column(
             children: [
               TextField(
-                autofocus: true,
+                key: const Key('cycle-exercise-search'),
+                autofocus: false,
                 decoration: InputDecoration(
                   hintText: tr('searchExercise'),
                   filled: true,
@@ -130,28 +181,43 @@ class _ExercisePickerState extends State<_ExercisePicker> {
                     final exercise = items[i];
                     final hasCycle =
                         appState.cycles.any((c) => c.exerciseId == exercise.id);
-                    return InkWell(
-                      onTap: hasCycle
-                          ? null
-                          : () => Navigator.pop(context, exercise.id),
-                      child: Opacity(
-                        opacity: hasCycle ? 0.38 : 1,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              vertical: 14, horizontal: 6),
-                          decoration: const BoxDecoration(
-                              border: Border(
-                                  bottom: BorderSide(color: AppColors.border))),
-                          child: Row(children: [
-                            Expanded(
-                              child: Text(exercise.name(language),
-                                  style: const TextStyle(fontSize: 15)),
+                    return MenuAnchor(
+                      alignmentOffset: const Offset(0, 4),
+                      style: const MenuStyle(
+                        backgroundColor:
+                            WidgetStatePropertyAll(AppColors.surface),
+                      ),
+                      menuChildren: _templateOptions(context, exercise.id),
+                      builder: (context, controller, _) => InkWell(
+                        borderRadius: BorderRadius.circular(13),
+                        onTap: hasCycle
+                            ? null
+                            : () => controller.isOpen
+                                ? controller.close()
+                                : controller.open(),
+                        child: Opacity(
+                          opacity: hasCycle ? 0.38 : 1,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(
+                                vertical: 14, horizontal: 12),
+                            decoration: BoxDecoration(
+                              color: AppColors.surface2,
+                              border: Border.all(color: AppColors.border),
+                              borderRadius: BorderRadius.circular(13),
                             ),
-                            if (hasCycle)
-                              const Text('Уже в цикле',
-                                  style: TextStyle(
-                                      fontSize: 12, color: AppColors.textDim)),
-                          ]),
+                            child: Row(children: [
+                              Expanded(
+                                child: Text(exercise.name(language),
+                                    style: const TextStyle(fontSize: 15)),
+                              ),
+                              if (hasCycle)
+                                const Text('Уже в цикле',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.textDim)),
+                            ]),
+                          ),
                         ),
                       ),
                     );
@@ -176,7 +242,11 @@ class CyclesScreen extends StatelessWidget {
       builder: (context, _) {
         final accent = appState.accent;
         return ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          padding: EdgeInsets.fromLTRB(
+              appState.interfaceSize == 'standard' ? 8 : 16,
+              8,
+              appState.interfaceSize == 'standard' ? 8 : 16,
+              24),
           children: [
             Row(
               children: [
@@ -189,9 +259,11 @@ class CyclesScreen extends StatelessWidget {
                 const SizedBox(width: 8),
                 FilledButton(
                   onPressed: () async {
-                    final exerciseId = await showExercisePicker(context);
-                    if (exerciseId == null || !context.mounted) return;
-                    final c = appState.addCycle(exerciseId);
+                    FocusScope.of(context).unfocus();
+                    final choice = await showExercisePicker(context);
+                    if (choice == null || !context.mounted) return;
+                    final c = appState.addCycle(choice.exerciseId,
+                        template: choice.template);
                     Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => CycleEditScreen(cycle: c)));
                   },
@@ -213,7 +285,7 @@ class CyclesScreen extends StatelessWidget {
                 child: Text(
                   'ВНИМАНИЕ!\n\n'
                   'Для правильного подбора нагрузки и избежания травм '
-                  'необходимо выполнять упражнение в хорошей технике\n\n'
+                  'необходимо выполнять упражнение в хорошей технике.\n\n'
                   'Составление программы тренировок с использованием '
                   'тренировочных циклов (периодизации) помогает стабильнее '
                   'прогрессировать в рабочих весах за счёт чередования '
@@ -221,8 +293,7 @@ class CyclesScreen extends StatelessWidget {
                   'диапазонов повторений и регулирования нагрузки.\n\n'
                   'Рекомендуется делать каждое упражнение в цикле два раза в неделю:\n'
                   'одна тренировка в рамках цикла,\n'
-                  'вторая - вне цикла, поддерживающая, с маленькими весами.\n'
-                  'по умолчанию цикл рассчитан именно на такой режим тренировок.',
+                  'вторая - вне цикла, поддерживающая, с маленькими весами.',
                   style: TextStyle(
                       fontSize: 15, height: 1.45, color: Color(0xFF858585)),
                 ),

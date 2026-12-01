@@ -33,7 +33,9 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
     final res = await showSetSheet(context,
         mode: SetSheetMode.editCycle,
         cycle: c,
-        initial: c.days[dayIdx].sets[setIdx]);
+        initial: c.days[dayIdx].sets[setIdx],
+        exerciseName: c.name,
+        setIndex: setIdx);
     if (res == null) return;
     _mutate(() {
       if (res.deleted) {
@@ -45,8 +47,11 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
   }
 
   Future<void> _addSet(int dayIdx) async {
-    final res =
-        await showSetSheet(context, mode: SetSheetMode.newCycleSet, cycle: c);
+    final res = await showSetSheet(context,
+        mode: SetSheetMode.newCycleSet,
+        cycle: c,
+        exerciseName: c.name,
+        setIndex: c.days[dayIdx].sets.length);
     if (res == null || res.set == null) return;
     _mutate(() => c.days[dayIdx].sets.add(res.set!));
   }
@@ -83,10 +88,22 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
           ],
         ),
       ),
+      floatingActionButton: FloatingActionButton.extended(
+        key: const Key('cycle-save'),
+        onPressed: () {
+          appState.touch();
+          Navigator.pop(context);
+        },
+        backgroundColor: appState.accent,
+        foregroundColor: Colors.black,
+        label: const Text('Сохранить',
+            style: TextStyle(fontWeight: FontWeight.w700)),
+      ),
       body: SafeArea(
         top: false,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          key: const Key('cycle-edit-list'),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
           children: [
             _parameter(
               label: 'Расчётный разовый максимум',
@@ -145,9 +162,9 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
               onTap: c.days.length >= 12
                   ? null
                   : () => _mutate(() => c.days.add(CycleDay([
-                        CycleSet(pct: 60, reps: 5, rir: 3),
-                        CycleSet(pct: 65, reps: 5, rir: 2),
-                        CycleSet(pct: 70, reps: 5, rir: 2),
+                        plannedCycleSet(60, 5),
+                        plannedCycleSet(65, 5),
+                        plannedCycleSet(70, 5),
                       ]))),
               child: DashedBorder(
                 color: AppColors.border,
@@ -252,6 +269,7 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
   Widget _dayCard(int i) {
     final d = c.days[i];
     return Container(
+      key: Key('cycle-day-card-$i'),
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -283,6 +301,7 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
           ]),
           const SizedBox(height: 10),
           SetFlow(
+            cycle: true,
             sets: [
               for (final s in d.sets)
                 SetBoxData(
@@ -298,14 +317,19 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
                 ),
             ],
             onSetTap: (si) => _editSet(i, si),
+            onReorder: (oldIndex, newIndex) => _mutate(
+                () => d.sets.insert(newIndex, d.sets.removeAt(oldIndex))),
           ),
           const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
             child: TextButton(
+              key: Key('cycle-add-set-$i'),
               onPressed: () => _addSet(i),
               style: TextButton.styleFrom(
                 foregroundColor: Theme.of(context).colorScheme.primary,
+                side: BorderSide(
+                    color: Theme.of(context).colorScheme.primary, width: 1.2),
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12)),

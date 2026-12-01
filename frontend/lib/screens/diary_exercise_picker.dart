@@ -332,7 +332,9 @@ class _DiaryExercisePickerState extends State<_DiaryExercisePicker> {
     }
     final days = _daysAgo({exercise.id});
     final subtitle = cycle != null
-        ? 'цикл · день ${cycle.curDay + 1}/${cycle.days.length}'
+        ? (cycle.days.isEmpty
+            ? 'цикл · нет дней'
+            : 'цикл · день ${cycle.curDay + 1}/${cycle.days.length}')
         : days != null && days <= 30
             ? _daysLabel(days)
             : '';
@@ -422,10 +424,13 @@ class _DiaryExercisePickerState extends State<_DiaryExercisePicker> {
                             const SizedBox(width: 10),
                             Expanded(
                               child: FilledButton(
-                                onPressed: () => Navigator.pop(
-                                    context,
-                                    PickedExercise(name,
-                                        withCycle: true, cycleId: cycle!.id)),
+                                onPressed: cycle.days.isEmpty
+                                    ? null
+                                    : () => Navigator.pop(
+                                        context,
+                                        PickedExercise(name,
+                                            withCycle: true,
+                                            cycleId: cycle!.id)),
                                 style: FilledButton.styleFrom(
                                   backgroundColor: accent,
                                   foregroundColor: Colors.black,

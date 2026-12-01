@@ -165,7 +165,9 @@ void main() {
     final db = LocalDatabase(
         factory: databaseFactoryFfi, databasePath: inMemoryDatabasePath);
     addTearDown(db.close);
-    final state = AppState()..seed();
+    final state = AppState()
+      ..seed()
+      ..setInterfaceSize('large');
     final run = state.exerciseByName('Бег')!;
     final entry = state.addEntry(
       DateTime(2020, 1, 1),
@@ -182,6 +184,7 @@ void main() {
 
     final restored = AppState()..seed();
     restored.loadJson((await db.readSnapshot())!);
+    expect(restored.interfaceSize, 'large');
     expect(restored.cycles.map((c) => c.id), state.cycles.map((c) => c.id));
     expect(restored.templates.single.name, 'Кардио');
     expect(restored.templates.single.items.single.sets.single.distanceM, 2500);

@@ -7,6 +7,7 @@ import '../widgets/set_box.dart';
 import '../widgets/set_sheet.dart';
 import '../widgets/close_icon.dart';
 import '../widgets/confirm_dialog.dart';
+import '../widgets/cycle_completion_dialog.dart';
 import '../widgets/haptics.dart';
 import '../widgets/dashed_border.dart';
 import 'diary_exercise_picker.dart';
@@ -42,6 +43,12 @@ const _monthsNom = [
 ];
 
 DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+String workoutDateTitle(DateTime selected, {DateTime? now}) {
+  final isToday = _dateOnly(selected) == _dateOnly(now ?? DateTime.now());
+  return 'Тренировка — ${isToday ? 'сегодня' : '${selected.day} ${_months[selected.month - 1]} ${selected.year}'}';
+}
+
 DateTime _monday(DateTime d) =>
     _dateOnly(d).subtract(Duration(days: (d.weekday - 1) % 7));
 
@@ -63,6 +70,9 @@ class _DiaryScreenState extends State<DiaryScreen> {
       PageController(initialPage: _weekPage(_viewMonday));
   late final PageController _monthPages =
       PageController(initialPage: _monthPage(_viewMonth));
+  final ScrollController _scroll = ScrollController();
+  final GlobalKey _addedEntryKey = GlobalKey();
+  String? _scrolledEntryId;
 
   DateTime get _minDate => DateTime(2025);
   DateTime get _maxDate => DateTime(DateTime.now().year + 1, 12, 31);
@@ -81,6 +91,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
   void dispose() {
     _weekPages.dispose();
     _monthPages.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -113,6 +124,29 @@ class _DiaryScreenState extends State<DiaryScreen> {
   void _returnToSelectedWeek() {
     setState(() => _viewMonday = _monday(_selected));
     _syncPages();
+  }
+
+  void _scrollToAddedEntry() {
+    if (appState.tabIndex != 2) return;
+    final id = appState.lastAddedEntryId;
+    final date = appState.lastAddedEntryDate;
+    if (id == null || date == null || _scrolledEntryId == id) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || appState.tabIndex != 2) return;
+      if (_selected != _dateOnly(date)) _select(date);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final target = _addedEntryKey.currentContext;
+        if (!mounted || appState.tabIndex != 2 || target == null) return;
+        _scrolledEntryId = id;
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.58,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+        );
+        appState.consumeLastAddedEntry();
+      });
+    });
   }
 
   void _toggleMonth() {
@@ -247,6 +281,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
       context,
       mode: SetSheetMode.editSet,
       format: e.recordFormat,
+      exerciseName: appState.exerciseName(e.exerciseId, e.name),
+      setIndex: i,
       initial: CycleSet(
         w: s.w,
         reps: s.reps,
@@ -280,6 +316,8 @@ class _DiaryScreenState extends State<DiaryScreen> {
     final res = await showSetSheet(context,
         mode: SetSheetMode.newSet,
         format: e.recordFormat,
+        exerciseName: appState.exerciseName(e.exerciseId, e.name),
+        setIndex: e.sets.length,
         initial: appState.suggestedSet(e, e.sets.length, _selected));
     if (res?.set != null) {
       final value = res!.set!;
@@ -349,9 +387,21 @@ class _DiaryScreenState extends State<DiaryScreen> {
     _finishNow(e);
   }
 
-  void _finishNow(DiaryEntry e) {
+  Future<void> _finishNow(DiaryEntry e) async {
     final res = appState.finishEntry(e);
-    if (res != null && mounted) _showCelebrate(res);
+    if (res == null || !mounted) return;
+    final addWeight = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => CycleCompletionDialog(
+        entry: e,
+        date: _selected,
+        result: res,
+      ),
+    );
+    if (!mounted || addWeight == null) return;
+    if (!addWeight) appState.keepCycleWeight(e);
+    _showCelebrate(res, animate: addWeight);
   }
 
   void _confirmDelete(DiaryEntry e) async {
@@ -368,7 +418,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
     if (picked == null) return;
     if (picked.withCycle) {
       final c = appState.cycleById(picked.cycleId);
-      if (c != null) {
+      if (c != null && c.days.isNotEmpty) {
         appState.addEntry(_selected, c.name,
             cycleId: c.id,
             dayIdx: c.curDay,
@@ -390,7 +440,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
 
   /* ---------- поздравление с концом цикла ---------- */
 
-  void _showCelebrate(FinishResult res) {
+  void _showCelebrate(FinishResult res, {required bool animate}) {
     var ready = false;
     showDialog(
       context: context,
@@ -414,6 +464,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                 CelebrateAnim(
                   oldTm: res.oldTm,
                   step: res.step,
+                  animate: animate,
                   onReady: () => setDialogState(() => ready = true),
                 ),
                 const SizedBox(height: 16),
@@ -453,9 +504,15 @@ class _DiaryScreenState extends State<DiaryScreen> {
       builder: (context, _) {
         final accent = appState.accent;
         final entries = appState.entriesOf(_selected);
-        final isToday = _isToday(_selected);
+        _scrollToAddedEntry();
         return SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          key: const PageStorageKey('diary-scroll'),
+          controller: _scroll,
+          padding: EdgeInsets.fromLTRB(
+              appState.interfaceSize == 'standard' ? 8 : 16,
+              8,
+              appState.interfaceSize == 'standard' ? 8 : 16,
+              24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -464,9 +521,13 @@ class _DiaryScreenState extends State<DiaryScreen> {
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                 child: Text(
-                  'Тренировка — ${isToday ? 'сегодня' : '${_selected.day} ${_months[_selected.month - 1]}'}',
-                  style: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w700),
+                  workoutDateTitle(_selected),
+                  style: TextStyle(
+                    fontSize: _dateOnly(_selected) == _dateOnly(DateTime.now())
+                        ? 13.5
+                        : 22.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
               if (entries.isEmpty)
@@ -514,6 +575,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                   ),
                 ),
               ),
+              SizedBox(height: MediaQuery.sizeOf(context).height * 0.22),
             ],
           ),
         );
@@ -870,8 +932,10 @@ class _DiaryScreenState extends State<DiaryScreen> {
       key: key,
       index: index,
       child: Container(
-        margin: const EdgeInsets.only(bottom: 12),
-        padding: const EdgeInsets.all(16),
+        key: appState.lastAddedEntryId == e.id ? _addedEntryKey : null,
+        margin: EdgeInsets.only(
+            bottom: appState.interfaceSize == 'standard' ? 8 : 12),
+        padding: EdgeInsets.all(appState.interfaceSize == 'standard' ? 10 : 16),
         decoration: BoxDecoration(
           color: AppColors.surface,
           border: Border.all(color: AppColors.border),
@@ -907,7 +971,7 @@ class _DiaryScreenState extends State<DiaryScreen> {
                     ],
                   ),
                 ),
-                const SizedBox(height: 12),
+                SizedBox(height: appState.interfaceSize == 'standard' ? 8 : 12),
                 SetFlow(
                   sets: [
                     for (final s in e.sets)
@@ -922,9 +986,16 @@ class _DiaryScreenState extends State<DiaryScreen> {
                       ),
                   ],
                   onSetTap: e.done ? null : (i) => _editSet(e, i),
+                  onReorder: e.done
+                      ? null
+                      : (oldIndex, newIndex) {
+                          e.sets.insert(newIndex, e.sets.removeAt(oldIndex));
+                          appState.touch();
+                        },
                 ),
                 if (!e.done) ...[
-                  const SizedBox(height: 12),
+                  SizedBox(
+                      height: appState.interfaceSize == 'standard' ? 10 : 12),
                   Row(
                     children: [
                       Expanded(
@@ -952,20 +1023,17 @@ class _DiaryScreenState extends State<DiaryScreen> {
                         child: InkWell(
                           borderRadius: BorderRadius.circular(12),
                           onTap: () => _addSet(e),
-                          child: DashedBorder(
-                            color: AppColors.border,
-                            child: Container(
-                              height: 45,
-                              decoration: BoxDecoration(
-                                color: AppColors.surface2,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Center(
-                                child: Text('+ Подход',
-                                    style: TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        color: accent)),
-                              ),
+                          child: Container(
+                            height: 45,
+                            decoration: BoxDecoration(
+                              color: accent,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Center(
+                              child: Text('+ Подход',
+                                  style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.black)),
                             ),
                           ),
                         ),
@@ -1031,12 +1099,15 @@ class _DragHandle extends StatelessWidget {
 class CelebrateAnim extends StatefulWidget {
   final double oldTm;
   final double step;
+  final bool animate;
   final VoidCallback onReady;
-  const CelebrateAnim(
-      {super.key,
-      required this.oldTm,
-      required this.step,
-      required this.onReady});
+  const CelebrateAnim({
+    super.key,
+    required this.oldTm,
+    required this.step,
+    required this.onReady,
+    this.animate = true,
+  });
 
   @override
   State<CelebrateAnim> createState() => _CelebrateAnimState();
@@ -1045,9 +1116,18 @@ class CelebrateAnim extends StatefulWidget {
 class _CelebrateAnimState extends State<CelebrateAnim>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ctrl = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 2500))
-    ..forward();
+      vsync: this, duration: const Duration(milliseconds: 2500));
   bool _announced = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) {
+      _ctrl.forward();
+    } else {
+      _ctrl.value = 1;
+    }
+  }
 
   @override
   void dispose() {
@@ -1074,7 +1154,8 @@ class _CelebrateAnimState extends State<CelebrateAnim>
     // Сначала выравниваем дробную часть, затем целую. У каждого разряда
     // остаётся собственная колонка: 122,5 → 125,0 и 125,0 → 127,5.
     final oldRaw = fmtW(appState.weightFromKg(widget.oldTm));
-    final newRaw = fmtW(appState.weightFromKg(widget.oldTm + widget.step));
+    final newRaw = fmtW(appState
+        .weightFromKg(widget.oldTm + (widget.animate ? widget.step : 0)));
     final oldParts = oldRaw.split(',');
     final newParts = newRaw.split(',');
     final decimals = (oldParts.length > 1 ? oldParts[1].length : 0) >

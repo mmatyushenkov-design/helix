@@ -292,6 +292,8 @@ class LocalDatabase {
     final settings = await db.query('user_settings',
         where: 'user_id = ?', whereArgs: [_localUserId]);
     final setting = settings.isEmpty ? null : settings.first;
+    final interfaceSize = await db
+        .query('app_meta', where: 'key = ?', whereArgs: ['interface_size']);
     return {
       'schemaVersion': 2,
       'exercises': exercises,
@@ -302,6 +304,8 @@ class LocalDatabase {
       'language': setting?['language_code'] ?? 'ru',
       'weightUnit': setting?['weight_unit'] ?? 'kg',
       'distanceUnit': setting?['distance_unit'] ?? 'km',
+      'interfaceSize':
+          interfaceSize.isEmpty ? 'standard' : interfaceSize.first['value'],
     };
   }
 
@@ -546,6 +550,13 @@ class LocalDatabase {
           conflictAlgorithm: ConflictAlgorithm.replace);
       await txn.insert(
           'app_meta', {'key': 'snapshot_initialized', 'value': '1'},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+      await txn.insert(
+          'app_meta',
+          {
+            'key': 'interface_size',
+            'value': snapshot['interfaceSize'] ?? 'standard',
+          },
           conflictAlgorithm: ConflictAlgorithm.replace);
     });
   }
