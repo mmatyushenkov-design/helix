@@ -52,7 +52,7 @@ class SessionMetrics {
 }
 
 SessionMetrics? sessionMetrics(String date, DiaryEntry e) {
-  final sets = e.sets.where((s) => !s.planned).toList();
+  final sets = e.sets.where((s) => !s.planned && s.rir != 6).toList();
   if (sets.isEmpty) return null;
   double maxDouble(Iterable<double> values) =>
       values.fold(0.0, (a, b) => b > a ? b : a);

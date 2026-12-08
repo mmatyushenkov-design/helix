@@ -13,17 +13,25 @@ class LocalBackupService {
       : storage = storage ?? LocalFileStorage();
   final LocalFileStorage storage;
 
-  Future<String> createBackup(Map<String, dynamic> snapshot) async {
+  static const _maxArchiveBytes = 64 * 1024 * 1024;
+  static const _maxFiles = 10000;
+  static const _maxFileBytes = 64 * 1024 * 1024;
+  static const _maxTotalBytes = 256 * 1024 * 1024;
+
+  Archive _dataArchive(Map<String, dynamic> snapshot) {
     final data = utf8.encode(jsonEncode(snapshot));
     final manifest = utf8.encode(jsonEncode({
       'backup_version': 1,
       'created_at': DateTime.now().toUtc().toIso8601String(),
       'sha256': sha256.convert(data).toString(),
     }));
-    final archive = Archive()
+    return Archive()
       ..addFile(ArchiveFile('manifest.json', manifest.length, manifest))
       ..addFile(ArchiveFile('data.json', data.length, data));
+  }
 
+  Future<String> createBackup(Map<String, dynamic> snapshot) async {
+    final archive = _dataArchive(snapshot);
     final rootDir = await storage.root();
     final media = Directory(p.join(rootDir.path, 'media'));
     if (await media.exists()) {
@@ -42,37 +50,53 @@ class LocalBackupService {
     return file.path;
   }
 
-  /// Экспорт для отправки: один JSON со всеми данными (дневник, циклы,
-  /// упражнения, программы, настройки) внутри ZIP с именем Workout-Save-*.
+  /// Экспорт и внутренний backup имеют один проверяемый формат.
   Future<String> createExportZip(Map<String, dynamic> snapshot) async {
     final now = DateTime.now();
     String two(int v) => v.toString().padLeft(2, '0');
-    // Имя должно быть совместимо с Windows: время через дефисы,
-    // а не двоеточия: Workout-Save-2026.11.08-23-49-00
     final stamp = '${now.year}.${two(now.month)}.${two(now.day)}-'
         '${two(now.hour)}-${two(now.minute)}-${two(now.second)}';
     final name = 'Workout-Save-$stamp';
-    final data = utf8.encode(jsonEncode(snapshot));
-    final archive = Archive()
-      ..addFile(ArchiveFile('$name.json', data.length, data));
-    final zip = ZipEncoder().encode(archive);
+    final zip = ZipEncoder().encode(_dataArchive(snapshot));
     final file = await storage.writeBytes('exports/$name.zip', zip);
     return file.path;
   }
 
   Future<Map<String, dynamic>> restoreBackup(String path) async {
-    final bytes = await File(path).readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final source = File(path);
+    final extension = p.extension(path).toLowerCase();
+    if (extension != '.zip' && extension != '.json') {
+      throw const FormatException('Выберите файл ZIP или JSON');
+    }
+    final length = await source.length();
+    if (extension == '.json') {
+      if (length > _maxFileBytes) {
+        throw const FormatException('JSON превышает допустимый размер');
+      }
+      return _decodeSnapshot(await source.readAsBytes());
+    }
+    if (length > _maxArchiveBytes) {
+      throw const FormatException('ZIP превышает допустимый размер');
+    }
+    final archive = ZipDecoder().decodeBytes(await source.readAsBytes());
+    if (archive.files.length > _maxFiles) {
+      throw const FormatException('В ZIP слишком много файлов');
+    }
+    var totalBytes = 0;
+    for (final file in archive.files) {
+      if (!file.isFile) continue;
+      if (file.size > _maxFileBytes) {
+        throw FormatException('Файл ${file.name} превышает допустимый размер');
+      }
+      totalBytes += file.size;
+      if (totalBytes > _maxTotalBytes) {
+        throw const FormatException('Распакованный ZIP слишком большой');
+      }
+    }
     final manifestFile = archive.findFile('manifest.json');
     final dataFile = archive.findFile('data.json');
     if (manifestFile == null || dataFile == null) {
-      // Экспортированный Workout-Save-*.zip: один JSON без манифеста.
-      final exported = archive.files.firstWhere(
-        (f) => f.isFile && f.name.endsWith('.json'),
-        orElse: () => throw const FormatException('В ZIP нет JSON с данными'),
-      );
-      return jsonDecode(utf8.decode(exported.content as List<int>))
-          as Map<String, dynamic>;
+      throw const FormatException('В ZIP нет manifest.json или data.json');
     }
     final manifest = jsonDecode(utf8.decode(manifestFile.content as List<int>))
         as Map<String, dynamic>;
@@ -83,12 +107,25 @@ class LocalBackupService {
     if (sha256.convert(dataBytes).toString() != manifest['sha256']) {
       throw const FormatException('Контрольная сумма backup не совпадает');
     }
-    final snapshot = jsonDecode(utf8.decode(dataBytes)) as Map<String, dynamic>;
+    final decoded = _decodeSnapshot(dataBytes);
     for (final file in archive.files) {
       if (!file.isFile || !file.name.startsWith('media/')) continue;
       await storage.writeBytes(file.name, file.content as List<int>);
     }
-    return snapshot;
+    return decoded;
+  }
+
+  Map<String, dynamic> _decodeSnapshot(List<int> dataBytes) {
+    final decoded = jsonDecode(utf8.decode(dataBytes));
+    if (decoded is! Map<String, dynamic> ||
+        decoded['schemaVersion'] != 3 ||
+        decoded['exercises'] is! List ||
+        decoded['cycles'] is! List ||
+        decoded['templates'] is! List ||
+        decoded['log'] is! Map) {
+      throw const FormatException('Некорректный формат данных');
+    }
+    return decoded;
   }
 
   Future<List<File>> backups() async {

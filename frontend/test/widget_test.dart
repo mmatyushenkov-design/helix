@@ -4,6 +4,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:workout_tracker_frontend/main.dart';
 import 'package:workout_tracker_frontend/models/models.dart';
 import 'package:workout_tracker_frontend/screens/diary_screen.dart';
+import 'package:workout_tracker_frontend/screens/settings_screen.dart';
 import 'package:workout_tracker_frontend/screens/stats_screen.dart';
 import 'package:workout_tracker_frontend/state/app_state.dart';
 import 'package:workout_tracker_frontend/theme.dart';
@@ -27,6 +28,31 @@ void main() {
       ..distanceUnit = DistanceUnit.km
       ..amrapNoticeShown = false
       ..tabIndex = 0;
+  });
+
+  test('Разминка остаётся в дневнике, но не участвует в статистике', () {
+    final warmupOnly = DiaryEntry(
+      name: 'Жим лёжа',
+      sets: [DiarySet(w: 200, reps: 20, rir: 6)],
+    );
+    expect(sessionMetrics('2026-12-07', warmupOnly), isNull);
+
+    final entry = DiaryEntry(
+      name: 'Жим лёжа',
+      sets: [
+        DiarySet(w: 200, reps: 20, rir: 6),
+        DiarySet(w: 100, reps: 5, rir: 3),
+        DiarySet(w: 110, reps: 3, rir: 1, planned: true),
+      ],
+    );
+    final metrics = sessionMetrics('2026-12-07', entry)!;
+    expect(metrics.maxWeight, 100);
+    expect(metrics.maxWeightReps, 5);
+    expect(metrics.maxReps, 5);
+    expect(metrics.totalReps, 5);
+    expect(metrics.volume, 500);
+    expect(metrics.sets, 1);
+    expect(metrics.e1rm, estimateOneRm(100, 5));
   });
 
   testWidgets('Пять разделов: навигация, заглушка программы и статистика',
@@ -65,7 +91,11 @@ void main() {
     await tester.tap(find.text('Настройки'));
     await tester.pumpAndSettle();
     expect(find.text('Управление упражнениями'), findsNothing);
-    expect(find.text('release-1.1.0'), findsOneWidget);
+    expect(find.text('Helix Debug 1.1.0'), findsOneWidget);
+    expect(helixVersionLabel('1.2.1', channel: 'Snapshot'),
+        'Helix Snapshot 1.2.1');
+    expect(
+        helixVersionLabel('1.3.0', channel: 'Release'), 'Helix Release 1.3.0');
 
     await tester.tap(find.byType(DropdownButton<String>).first);
     await tester.pumpAndSettle();
@@ -177,6 +207,54 @@ void main() {
     expect(date, findsOneWidget);
     expect(tester.getTopLeft(date).dy, greaterThan(collapsedY));
     expect(find.text('${months[now.month - 1]} ${now.year}'), findsOneWidget);
+  });
+
+  testWidgets('Дата соседнего месяца плавно листает календарь без overflow',
+      (tester) async {
+    tester.view.physicalSize = const Size(1080, 2316);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(const WorkoutTrackerApp());
+    await tester.tap(find.text('Дневник'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('calendar-handle')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final now = DateTime.now();
+    var target = DateTime(now.year, now.month + 1);
+    var direction = 1;
+    Finder adjacentDate() => find.descendant(
+          of: find.byKey(const Key('calendar')),
+          matching: find.byWidgetPredicate((widget) =>
+              widget is Text &&
+              widget.data == target.day.toString() &&
+              widget.style?.color == const Color(0xFF777777)),
+        );
+    if (adjacentDate().evaluate().isEmpty) {
+      target = DateTime(now.year, now.month, 0);
+      direction = -1;
+    }
+    expect(adjacentDate(), findsOneWidget);
+    final monthView = tester
+        .widgetList<PageView>(find.descendant(
+          of: find.byKey(const Key('calendar')),
+          matching: find.byType(PageView),
+        ))
+        .first;
+    final initialPage = monthView.controller!.page!;
+
+    await tester.tap(adjacentDate());
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final animatedPage = monthView.controller!.page!;
+    expect(animatedPage, isNot(initialPage + direction));
+    expect((animatedPage - initialPage).sign, direction.toDouble());
+    await tester.pumpAndSettle();
+    expect(monthView.controller!.page, initialPage + direction);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

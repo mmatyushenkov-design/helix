@@ -72,10 +72,8 @@ class _CycleCompletionDialogState extends State<CycleCompletionDialog> {
     final current = sessionMetrics(dkey(widget.date), widget.entry);
     final currentE1rm = current?.e1rm ?? widget.result.oldTm;
     final cycle = appState.cycleById(widget.entry.cycleId);
-    // finishEntry уже прибавил шаг; при самостоятельном показе окна delta его восстанавливает.
-    final weightDelta = cycle == null
-        ? 0.0
-        : widget.result.oldTm + widget.result.step - cycle.tm;
+    // Прогноз показывает вариант с увеличением РРМ после подтверждения.
+    final weightDelta = cycle == null ? 0.0 : widget.result.step;
     final forecast = [current ?? _projection(widget.date, currentE1rm)];
     if (cycle != null) {
       for (var i = 0; i < cycle.days.length; i++) {

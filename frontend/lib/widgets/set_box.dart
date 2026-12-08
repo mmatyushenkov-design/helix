@@ -26,7 +26,6 @@ class SetBoxData {
   final double? pct;
   final bool pctApprox;
   final bool planned;
-  final bool amrap;
 
   const SetBoxData({
     this.w = 0,
@@ -38,7 +37,6 @@ class SetBoxData {
     this.pct,
     this.pctApprox = false,
     this.planned = false,
-    this.amrap = false,
   });
 }
 
@@ -62,7 +60,7 @@ class SetFlow extends StatefulWidget {
     final distance = fmtW(appState.distanceFromMeters(s.distanceM));
     return switch (s.format) {
       RecordFormat.weightReps =>
-        s.amrap || (cycle && s.rir == 0) ? '$weight×?' : '$weight×${s.reps}',
+        cycle && (s.rir == 0 || s.rir == 1) ? '$weight×?' : '$weight×${s.reps}',
       RecordFormat.weightTime => '$weight×${fmtDuration(s.durationSec)}',
       RecordFormat.timeReps => '${fmtDuration(s.durationSec)}×${s.reps}',
       RecordFormat.timeDistance => '${fmtDuration(s.durationSec)}×$distance',
@@ -129,7 +127,7 @@ class _SetFlowState extends State<SetFlow> {
       final hasTwoValues = items.any((s) =>
           s.data.format == RecordFormat.weightTime ||
           s.data.format == RecordFormat.timeDistance);
-      final baseH = standard ? (widget.cycle ? 49.0 : 52.0) : 56.0;
+      final baseH = standard ? 52.0 : 56.0;
       final itemH = baseH + (hasPct ? 14.0 : 0.0) + (hasTwoValues ? 20.0 : 0.0);
       return Wrap(
         spacing: spacing,

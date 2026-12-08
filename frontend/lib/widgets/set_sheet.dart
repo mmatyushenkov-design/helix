@@ -151,8 +151,6 @@ class _SetSheetState extends State<_SetSheet> {
   bool _approxP = false;
   _Field _lastEdited = _Field.pct;
   int _rirIdx = 2;
-  int? _rirReps;
-  bool _amrap = false;
   bool _showCalculator = false;
   bool _rirManual = false;
 
@@ -186,9 +184,7 @@ class _SetSheetState extends State<_SetSheet> {
       _wBuf = fmtW(appState.weightForDisplay(setWeight(c, s)));
       _rBuf = '${s.reps}';
       _distBuf = fmtW(appState.distanceFromMeters(s.distanceM));
-      _rirReps = s.rirReps;
-      _amrap = s.amrap;
-      _rirIdx = cycleSetRir(c, s).clamp(0, 6);
+      _rirIdx = cycleSetRir(c, s);
       if (s.pct != null) {
         _pctBuf = fmtW(s.pct!);
         final exact = c.tm * s.pct! / 100 + c.wOffset;
@@ -299,13 +295,12 @@ class _SetSheetState extends State<_SetSheet> {
           }
           _approxW = false;
         }
-        if (t == _Field.reps) _rirReps = null;
         if (!_rirManual &&
             (t == _Field.pct || t == _Field.weight || t == _Field.reps)) {
           _rirIdx = calculateRir(
             trainingMax: c.tm,
             weight: appState.weightToKg(_num(_wBuf)),
-            reps: _rirReps ?? int.tryParse(_rBuf) ?? 0,
+            reps: int.tryParse(_rBuf) ?? 0,
             fallback: _rirIdx,
           );
         }
@@ -351,8 +346,6 @@ class _SetSheetState extends State<_SetSheet> {
           : null,
       reps: reps,
       rir: _rirIdx,
-      amrap: _isCycle && _amrap,
-      rirReps: _isCycle ? _rirReps : null,
       durationSec: format.usesTime
           ? (int.tryParse(_minBuf) ?? 0) * 60 + (int.tryParse(_secBuf) ?? 0)
           : 0,
@@ -630,7 +623,6 @@ class _SetSheetState extends State<_SetSheet> {
                                 onChanged: (i) {
                                   setState(() {
                                     _rirIdx = i;
-                                    if (_isCycle) _amrap = i == 1;
                                     _rirManual = true;
                                   });
                                   if (i == 1) _showAmrapNotice();

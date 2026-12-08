@@ -74,6 +74,7 @@ class _DiaryScreenState extends State<DiaryScreen>
   final ScrollController _scroll = ScrollController();
   final GlobalKey _addedEntryKey = GlobalKey();
   String? _scrolledEntryId;
+  bool _progressionDialogOpen = false;
 
   DateTime get _minDate => DateTime(2025);
   DateTime get _maxDate => DateTime(DateTime.now().year + 1, 12, 31);
@@ -94,7 +95,13 @@ class _DiaryScreenState extends State<DiaryScreen>
   @override
   void initState() {
     super.initState();
-    appState.addListener(_restoreSelectedWeek);
+    appState.addListener(_restoreState);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreProgression());
+  }
+
+  void _restoreState() {
+    _restoreSelectedWeek();
+    _restoreProgression();
   }
 
   void _restoreSelectedWeek() {
@@ -105,16 +112,31 @@ class _DiaryScreenState extends State<DiaryScreen>
     _syncPages();
   }
 
+  void _restoreProgression() {
+    if (!mounted || _progressionDialogOpen) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _progressionDialogOpen) return;
+      final pending = appState.progressionPendingEntry;
+      if (pending == null) return;
+      final cycle = appState.cycleById(pending.value.cycleId);
+      if (cycle == null) return;
+      appState.goToTab(2);
+      if (_selected != _dateOnly(pending.key)) _select(pending.key);
+      _showCycleProgression(
+          pending.value, pending.key, FinishResult(cycle.tm, cycle.step));
+    });
+  }
+
   @override
   void dispose() {
-    appState.removeListener(_restoreSelectedWeek);
+    appState.removeListener(_restoreState);
     _weekPages.dispose();
     _monthPages.dispose();
     _scroll.dispose();
     super.dispose();
   }
 
-  void _syncPages() {
+  void _syncPages({bool animateMonth = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final weekPage = _weekPage(_viewMonday);
@@ -123,7 +145,13 @@ class _DiaryScreenState extends State<DiaryScreen>
         _weekPages.jumpToPage(weekPage);
       }
       if (_monthPages.hasClients && _monthPages.page?.round() != monthPage) {
-        _monthPages.jumpToPage(monthPage);
+        if (animateMonth) {
+          _monthPages.animateToPage(monthPage,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic);
+        } else {
+          _monthPages.jumpToPage(monthPage);
+        }
       }
     });
   }
@@ -131,13 +159,15 @@ class _DiaryScreenState extends State<DiaryScreen>
   void _select(DateTime d) {
     d = _dateOnly(d);
     if (d.isBefore(_minDate) || d.isAfter(_maxDate)) return;
+    final animateMonth = _monthOpen &&
+        (d.year != _viewMonth.year || d.month != _viewMonth.month);
     hapticTick();
     setState(() {
       _selected = d;
       _viewMonday = _monday(d);
       _viewMonth = DateTime(d.year, d.month);
     });
-    _syncPages();
+    _syncPages(animateMonth: animateMonth);
   }
 
   void _returnToSelectedWeek() {
@@ -409,18 +439,26 @@ class _DiaryScreenState extends State<DiaryScreen>
   Future<void> _finishNow(DiaryEntry e) async {
     final res = appState.finishEntry(e);
     if (res == null || !mounted) return;
+    await _showCycleProgression(e, _selected, res);
+  }
+
+  Future<void> _showCycleProgression(
+      DiaryEntry e, DateTime date, FinishResult res) async {
+    if (_progressionDialogOpen) return;
+    _progressionDialogOpen = true;
     final addWeight = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (_) => CycleCompletionDialog(
         entry: e,
-        date: _selected,
+        date: date,
         result: res,
       ),
     );
+    _progressionDialogOpen = false;
     if (!mounted || addWeight == null) return;
-    if (!addWeight) appState.keepCycleWeight(e);
-    _showCelebrate(res, animate: addWeight);
+    appState.resolveCycleProgression(e, increase: addWeight);
+    if (mounted) _showCelebrate(res, animate: addWeight);
   }
 
   void _confirmDelete(DiaryEntry e) async {
@@ -914,7 +952,7 @@ class _DiaryScreenState extends State<DiaryScreen>
         onTap: () => _select(d),
         child: Container(
           height: 40,
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: const EdgeInsets.symmetric(vertical: 4),
           decoration: BoxDecoration(
             color: sel ? accent : (inWeek ? AppColors.accentDim(accent) : null),
             borderRadius: BorderRadius.circular(10),

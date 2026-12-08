@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:workout_tracker_frontend/models/models.dart';
+import 'package:workout_tracker_frontend/screens/diary_screen.dart';
 import 'package:workout_tracker_frontend/screens/stats_screen.dart';
 import 'package:workout_tracker_frontend/state/app_state.dart';
 import 'package:workout_tracker_frontend/widgets/cycle_completion_dialog.dart';
@@ -123,5 +124,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(painter().metric, 'maxw');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Невыбранный вариант прогрессии открывается после перезапуска',
+      (tester) async {
+    final date = DateTime.now();
+    final cycle = appState.addCycle('Жим лёжа')
+      ..tm = 130
+      ..curDay = 3;
+    final entry = appState.addEntry(date, cycle.name,
+        exerciseId: cycle.exerciseId,
+        cycleId: cycle.id,
+        dayIdx: 3,
+        presetSets: [DiarySet(w: 110, reps: 1, rir: 0)]);
+    appState.finishEntry(entry);
+
+    await tester
+        .pumpWidget(const MaterialApp(home: Scaffold(body: DiaryScreen())));
+    await tester.pumpAndSettle();
+
+    expect(appState.tabIndex, 2);
+    expect(find.text('Жим лёжа:\nЦикл завершён!'), findsOneWidget);
+    expect(cycle.tm, 130);
+    final keep = find.byKey(const Key('cycle-keep-weight'));
+    await tester.ensureVisible(keep);
+    await tester.tap(keep);
+    await tester.pumpAndSettle();
+    expect(cycle.curDay, 0);
+    expect(appState.progressionPendingEntryId, isNull);
+    expect(find.text('🎉 Цикл пройден!'), findsOneWidget);
   });
 }

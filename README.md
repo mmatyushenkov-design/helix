@@ -25,4 +25,13 @@ flutter test --no-pub
 flutter build apk --release --no-pub
 ```
 
+### Номера и названия сборок
+
+- Новая функциональность: `Helix-Snapshot-X.Y.Z.apk`.
+- Исправления и промежуточные проверки: `Helix-Debug-X.Y.Z.apk`.
+- Готовая проверенная версия: `Helix-Release-X.Y.Z.apk`.
+- Каждая новая сборка увеличивает `Z` и `versionCode`; полноценный релиз увеличивает `Y` и обнуляет `Z`.
+- В настройках отображается `Helix <тип> X.Y.Z`. Тип `Snapshot` задаётся через `--dart-define=HELIX_CHANNEL=Snapshot`; остальные типы определяются режимом сборки.
+- Все APK копируются в `releases/`.
+
 Готовый APK: `releases/Helix-release-1.1.0.apk`

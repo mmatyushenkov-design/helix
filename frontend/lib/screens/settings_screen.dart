@@ -1,14 +1,22 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../state/persistence.dart';
 import '../state/strings.dart';
 import '../storage/backup_service.dart';
 import '../theme.dart';
 import '../widgets/haptics.dart';
+
+const buildChannel = String.fromEnvironment('HELIX_CHANNEL',
+    defaultValue: kDebugMode ? 'Debug' : 'Release');
+
+String helixVersionLabel(String version, {String channel = buildChannel}) =>
+    'Helix $channel $version';
 
 class SettingsScreen extends StatelessWidget {
   const SettingsScreen({super.key});
@@ -30,15 +38,17 @@ class SettingsScreen extends StatelessWidget {
 
   Future<void> _restore(BuildContext context) async {
     try {
-      final picked = await FilePicker.platform
-          .pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
-      final path = picked?.files.single.path;
+      final picked = await FilePicker.pickFiles(
+          type: FileType.custom, allowedExtensions: ['zip', 'json']);
+      if (picked.isEmpty) return;
+      final path = picked.single.path;
       if (path == null) return;
       final service = LocalBackupService();
       await service.createBackup(appState.toJson()); // страховка перед импортом
       final snapshot = await service.restoreBackup(path);
-      appState.loadJson(snapshot);
-      appState.touch();
+      final restored = AppState()..loadJson(snapshot);
+      appState.loadJson(restored.toJson());
+      recoverPersistence();
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Данные восстановлены')));
@@ -178,7 +188,7 @@ class SettingsScreen extends StatelessWidget {
               trailing: FutureBuilder<PackageInfo>(
                 future: PackageInfo.fromPlatform(),
                 builder: (context, snapshot) => _Val(snapshot.hasData
-                    ? 'release-${snapshot.data!.version}'
+                    ? helixVersionLabel(snapshot.data!.version)
                     : '…'),
               ),
             ),

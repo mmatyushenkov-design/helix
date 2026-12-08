@@ -61,12 +61,32 @@ void main() {
     expect(restoredAmrap.amrap, isTrue);
   });
 
+  test('RIR: legacy поля читаются, но в JSON остаётся только текущая шкала',
+      () {
+    final amrap = CycleSet.fromJson({'reps': 5, 'rir': 2});
+    final oldAmrap = CycleSet.fromJson({'reps': 5, 'rir': 5, 'amrap': true});
+    final exactReserve = CycleSet.fromJson({'reps': 1, 'rir': 0, 'rirReps': 4});
+    expect(amrap.rir, 1);
+    expect(amrap.amrap, isTrue);
+    expect(oldAmrap.rir, 1);
+    expect(exactReserve.rir, 3);
+    for (final set in [amrap, oldAmrap, exactReserve]) {
+      expect(set.toJson(), isNot(contains('amrap')));
+      expect(set.toJson(), isNot(contains('rirReps')));
+      expect(set.toJson()['rir'], isIn(currentRirCodes));
+    }
+    final diarySet = DiarySet.fromJson({'reps': 8, 'rir': 2});
+    expect(diarySet.rir, 1);
+    expect(diarySet.toJson(), isNot(contains('amrap')));
+    expect(diarySet.toJson(), isNot(contains('rirReps')));
+  });
+
   test('Волна: четыре дня, точные проценты и заданные RIR', () {
     final state = AppState()..initializeDefaults();
     final accessory = state.addCycle('Французский жим');
     expect(accessory.days, hasLength(4));
     final expected = [
-      [(68.8, 10, 5, false), (74.1, 9, 4, false), (76.9, 8, 3, true)],
+      [(68.8, 10, 5, false), (74.1, 9, 4, false), (76.9, 8, 1, true)],
       [(75.1, 8, 4, false), (77.8, 7, 3, false), (82.3, 6, 1, true)],
       [(79.0, 6, 3, false), (84.4, 5, 1, true), (88.9, 4, 0, false)],
       [(50.0, 12, 5, false), (50.0, 12, 5, false), (50.0, 12, 5, false)],
@@ -229,8 +249,7 @@ void main() {
     expect(oldSnapshot.amrapNoticeShown, isFalse);
   });
 
-  test('Оставить вес: прибавка отменяется, отмена и удаление возвращают день',
-      () {
+  test('Завершение цикла ждёт выбора и переживает JSON roundtrip', () {
     final state = AppState()..initializeDefaults();
     final cycle = state.addCycle('Жим лёжа')
       ..tm = 130
@@ -243,21 +262,39 @@ void main() {
         presetSets: [DiarySet(w: 110, reps: 1, rir: 0)]);
 
     state.finishEntry(entry);
-    expect(cycle.tm, 132.5);
-    expect(cycle.curDay, 0);
-    expect(entry.bumped, isTrue);
-    state.keepCycleWeight(entry);
+    expect(cycle.tm, 130);
+    expect(cycle.curDay, 3);
+    expect(entry.bumped, isFalse);
+    expect(state.progressionPendingEntryId, entry.id);
+
+    final restored = AppState()..loadJson(state.toJson());
+    expect(restored.progressionPendingEntryId, entry.id);
+    expect(restored.progressionPendingEntry?.value.id, entry.id);
+
+    state.resolveCycleProgression(entry, increase: false);
     expect(cycle.tm, 130);
     expect(cycle.curDay, 0);
     expect(entry.bumped, isFalse);
+    expect(state.progressionPendingEntryId, isNull);
 
     state.undoFinish(entry);
     expect(entry.done, isFalse);
     expect(cycle.curDay, 3);
     state.finishEntry(entry);
+    state.resolveCycleProgression(entry, increase: true);
+    expect(cycle.tm, 132.5);
+    expect(cycle.curDay, 0);
+    expect(entry.bumped, isTrue);
+    expect(state.progressionPendingEntryId, isNull);
+
+    state.undoFinish(entry);
+    expect(cycle.tm, 130);
+    expect(cycle.curDay, 3);
+    state.finishEntry(entry);
     state.deleteEntry(date, entry);
     expect(cycle.tm, 130);
     expect(cycle.curDay, 3);
+    expect(state.progressionPendingEntryId, isNull);
   });
 
   test('Старые названия мигрируют без дубликатов и потери связей', () {
@@ -337,7 +374,7 @@ void main() {
       'log': const {},
     });
     expect(state.cycles[0].days[0].sets.map((s) => s.rir), [5, 4, 1]);
-    expect(state.cycles[1].days[0].sets.map((s) => s.rir), [5, 4, 3]);
+    expect(state.cycles[1].days[0].sets.map((s) => s.rir), [5, 4, 1]);
     expect(state.cycles[1].days[0].sets.last.amrap, isTrue);
     expect(state.cycles[1].days[1].sets.last.amrap, isTrue);
     expect(
@@ -376,8 +413,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(
       home: Scaffold(
         body: Center(
-          child: SetFlow(sets: [
-            SetBoxData(w: 122.5, reps: 1, rir: 1, pct: 95, amrap: true),
+          child: SetFlow(cycle: true, sets: [
+            SetBoxData(w: 122.5, reps: 1, rir: 1, pct: 95),
           ]),
         ),
       ),

@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../models/models.dart';
+
+part 'local_database_incremental.dart';
 
 /// Локальная нормализованная SQLite. JSON нужен только на границе текущего
 /// AppState и для переносимого backup; все данные внутри лежат в таблицах.
@@ -12,7 +15,8 @@ class LocalDatabase {
       : _factory = factory,
         _databasePath = databasePath;
 
-  static const schemaVersion = 3;
+  static const schemaVersion = 4;
+  static const _snapshotFormat = '4';
   static final _localUserId = stableId('user', 'local');
   final DatabaseFactory? _factory;
   final String? _databasePath;
@@ -32,6 +36,16 @@ class LocalDatabase {
           if (oldVersion >= 2 && oldVersion < 3) {
             await db.execute(
                 'ALTER TABLE workout_template_sets ADD COLUMN planned INTEGER NOT NULL DEFAULT 0');
+          }
+          if (oldVersion < 4) {
+            await db.execute(
+                'ALTER TABLE exercises ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0');
+            await db.execute(
+                'ALTER TABLE exercises ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
+            await db.execute(
+                'ALTER TABLE cycles ADD COLUMN position INTEGER NOT NULL DEFAULT 0');
+            await db.execute('UPDATE exercises SET position = rowid');
+            await db.execute('UPDATE cycles SET position = rowid');
           }
           await _createSchema(db);
         },
@@ -66,6 +80,7 @@ class LocalDatabase {
         id TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, owner_id TEXT,
         record_format TEXT NOT NULL DEFAULT 'WEIGHT_REPS', default_step_kg REAL,
         is_custom INTEGER NOT NULL DEFAULT 0, is_archived INTEGER NOT NULL DEFAULT 0,
+        is_favorite INTEGER NOT NULL DEFAULT 0, position INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)''',
       '''CREATE TABLE IF NOT EXISTS exercise_translations (
         exercise_id TEXT NOT NULL REFERENCES exercises(id) ON DELETE CASCADE,
@@ -85,6 +100,7 @@ class LocalDatabase {
         exercise_id TEXT NOT NULL REFERENCES exercises(id), best_weight_kg REAL NOT NULL,
         best_reps INTEGER NOT NULL, tm_kg REAL NOT NULL, step_kg REAL NOT NULL,
         weight_offset_kg REAL NOT NULL DEFAULT 0, current_day INTEGER NOT NULL DEFAULT 0,
+        position INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT)''',
       '''CREATE TABLE IF NOT EXISTS cycle_days (
         id TEXT PRIMARY KEY, cycle_id TEXT NOT NULL REFERENCES cycles(id) ON DELETE CASCADE,
@@ -168,10 +184,50 @@ class LocalDatabase {
     final marker = await db.query('app_meta',
         where: 'key = ?', whereArgs: ['snapshot_initialized']);
     if (marker.isEmpty) return null;
+    Map<String, List<Map<String, dynamic>>> grouped(
+        List<Map<String, dynamic>> rows, String key) {
+      final result = <String, List<Map<String, dynamic>>>{};
+      for (final row in rows) {
+        result.putIfAbsent(row[key].toString(), () => []).add(row);
+      }
+      return result;
+    }
+
+    final translationRows = await db.query('exercise_translations');
+    final translationsByExercise = grouped(translationRows, 'exercise_id');
+    final linksByExercise =
+        grouped(await db.query('exercise_muscles'), 'exercise_id');
+    final muscleCodes = {
+      for (final row in await db.query('muscles'))
+        row['id'] as String: row['code'] as String
+    };
+    final exerciseNames = <String, Map<String, String>>{};
+    for (final row in translationRows) {
+      exerciseNames.putIfAbsent(row['exercise_id'] as String,
+          () => {})[row['language_code'] as String] = row['name'] as String;
+    }
+    String exerciseName(String id) => exerciseNames[id]?['ru'] ?? 'Упражнение';
+    final daysByCycle = grouped(
+        await db.query('cycle_days',
+            where: 'deleted_at IS NULL', orderBy: 'cycle_id, position'),
+        'cycle_id');
+    final cycleSetsByDay = grouped(
+        await db.query('cycle_sets', orderBy: 'day_id, position'), 'day_id');
+    final workoutSetsByEntry = grouped(
+        await db.query('workout_sets', orderBy: 'entry_id, position'),
+        'entry_id');
+    final templateItemsByTemplate = grouped(
+        await db.query('workout_template_items',
+            where: 'deleted_at IS NULL', orderBy: 'template_id, position'),
+        'template_id');
+    final templateSetsByItem = grouped(
+        await db.query('workout_template_sets', orderBy: 'item_id, position'),
+        'item_id');
+
     final exercises = <Map<String, dynamic>>[];
-    for (final row in await db.query('exercises')) {
-      final translations = await db.query('exercise_translations',
-          where: 'exercise_id = ?', whereArgs: [row['id']]);
+    for (final row in await db.query('exercises', orderBy: 'position ASC')) {
+      final translations =
+          translationsByExercise[row['id']] ?? const <Map<String, dynamic>>[];
       String name(String lang, String fallback) {
         for (final t in translations) {
           if (t['language_code'] == lang) return t['name'] as String;
@@ -179,15 +235,13 @@ class LocalDatabase {
         return fallback;
       }
 
-      final links = await db.query('exercise_muscles',
-          where: 'exercise_id = ?', whereArgs: [row['id']]);
+      final links =
+          linksByExercise[row['id']] ?? const <Map<String, dynamic>>[];
       final primary = <String>[], secondary = <String>[];
       for (final link in links) {
-        final muscle = await db.query('muscles',
-            where: 'id = ?', whereArgs: [link['muscle_id']], limit: 1);
-        if (muscle.isEmpty) continue;
-        (link['role'] == 'primary' ? primary : secondary)
-            .add(muscle.first['code'] as String);
+        final muscle = muscleCodes[link['muscle_id']];
+        if (muscle == null) continue;
+        (link['role'] == 'primary' ? primary : secondary).add(muscle);
       }
       final ru = name('ru', 'Упражнение');
       exercises.add({
@@ -200,11 +254,12 @@ class LocalDatabase {
         'secondaryMuscles': secondary,
         'isCustom': row['is_custom'] == 1,
         'archived': row['is_archived'] == 1,
+        'favorite': row['is_favorite'] == 1,
       });
     }
 
     final cycleRows = await db.query('cycles',
-        where: 'deleted_at IS NULL', orderBy: 'created_at ASC');
+        where: 'deleted_at IS NULL', orderBy: 'position ASC, created_at ASC');
     final cycleIds = <String, Object>{};
     final cycles = <Map<String, dynamic>>[];
     for (final row in cycleRows) {
@@ -212,15 +267,10 @@ class LocalDatabase {
       final exposedId = row['legacy_id'] ?? id;
       cycleIds[id] = exposedId;
       final days = <Map<String, dynamic>>[];
-      final dayRows = await db.query('cycle_days',
-          where: 'cycle_id = ? AND deleted_at IS NULL',
-          whereArgs: [id],
-          orderBy: 'position ASC');
+      final dayRows = daysByCycle[id] ?? const <Map<String, dynamic>>[];
       for (final day in dayRows) {
-        final sets = await db.query('cycle_sets',
-            where: 'day_id = ?',
-            whereArgs: [day['id']],
-            orderBy: 'position ASC');
+        final sets =
+            cycleSetsByDay[day['id']] ?? const <Map<String, dynamic>>[];
         days.add({
           'sets': [for (final set in sets) _cycleSetJson(set)]
         });
@@ -228,7 +278,7 @@ class LocalDatabase {
       cycles.add({
         'id': exposedId,
         'exerciseId': row['exercise_id'],
-        'name': await _exerciseName(db, row['exercise_id'] as String),
+        'name': exerciseName(row['exercise_id'] as String),
         'bestW': row['best_weight_kg'],
         'bestR': row['best_reps'],
         'tm': row['tm_kg'],
@@ -244,15 +294,13 @@ class LocalDatabase {
         where: 'deleted_at IS NULL',
         orderBy: 'date ASC, position ASC, created_at ASC');
     for (final row in entryRows) {
-      final sets = await db.query('workout_sets',
-          where: 'entry_id = ?',
-          whereArgs: [row['id']],
-          orderBy: 'position ASC');
+      final sets =
+          workoutSetsByEntry[row['id']] ?? const <Map<String, dynamic>>[];
       final cycleId = row['cycle_id'] as String?;
       log.putIfAbsent(row['date'] as String, () => []).add({
         'id': row['legacy_id'] ?? row['id'],
         'exerciseId': row['exercise_id'],
-        'name': await _exerciseName(db, row['exercise_id'] as String),
+        'name': exerciseName(row['exercise_id'] as String),
         'recordFormat': row['record_format'],
         'cycleId': cycleId == null ? null : cycleIds[cycleId] ?? cycleId,
         'dayIdx': row['cycle_day'],
@@ -267,15 +315,11 @@ class LocalDatabase {
     for (final row
         in await db.query('workout_templates', where: 'deleted_at IS NULL')) {
       final items = <Map<String, dynamic>>[];
-      final itemRows = await db.query('workout_template_items',
-          where: 'template_id = ? AND deleted_at IS NULL',
-          whereArgs: [row['id']],
-          orderBy: 'position ASC');
+      final itemRows =
+          templateItemsByTemplate[row['id']] ?? const <Map<String, dynamic>>[];
       for (final item in itemRows) {
-        final sets = await db.query('workout_template_sets',
-            where: 'item_id = ?',
-            whereArgs: [item['id']],
-            orderBy: 'position ASC');
+        final sets =
+            templateSetsByItem[item['id']] ?? const <Map<String, dynamic>>[];
         items.add({
           'id': item['id'],
           'exerciseId': item['exercise_id'],
@@ -292,10 +336,12 @@ class LocalDatabase {
     final settings = await db.query('user_settings',
         where: 'user_id = ?', whereArgs: [_localUserId]);
     final setting = settings.isEmpty ? null : settings.first;
-    final interfaceSize = await db
-        .query('app_meta', where: 'key = ?', whereArgs: ['interface_size']);
-    return {
-      'schemaVersion': 2,
+    final meta = {
+      for (final row in await db.query('app_meta'))
+        row['key'] as String: row['value'] as String
+    };
+    final snapshot = <String, dynamic>{
+      'schemaVersion': 3,
       'exercises': exercises,
       'cycles': cycles,
       'templates': templates,
@@ -304,9 +350,67 @@ class LocalDatabase {
       'language': setting?['language_code'] ?? 'ru',
       'weightUnit': setting?['weight_unit'] ?? 'kg',
       'distanceUnit': setting?['distance_unit'] ?? 'km',
-      'interfaceSize':
-          interfaceSize.isEmpty ? 'standard' : interfaceSize.first['value'],
+      'interfaceSize': meta['interface_size'] ?? 'standard',
+      'amrapNoticeCount': int.tryParse(meta['amrap_notice_count'] ?? '') ?? 0,
+      'hasLaunched': meta['has_launched'] == 'true',
+      'progressionPendingEntryId':
+          (meta['progression_pending_entry_id'] ?? '').isEmpty
+              ? null
+              : meta['progression_pending_entry_id'],
     };
+    if (meta['snapshot_format'] != _snapshotFormat) {
+      final rows = await db.query('kv',
+          where: 'key = ?', whereArgs: ['snapshot'], limit: 1);
+      if (rows.isNotEmpty) {
+        try {
+          final previous = jsonDecode(rows.single['value'] as String)
+              as Map<String, dynamic>;
+          _mergeSnapshotMetadata(snapshot, previous);
+          await writeSnapshot(snapshot);
+        } catch (_) {
+          // Нормализованные таблицы остаются источником истины.
+        }
+      }
+    }
+    return snapshot;
+  }
+
+  static void _mergeSnapshotMetadata(
+      Map<String, dynamic> current, Map<String, dynamic> previous) {
+    for (final key in [
+      'hasLaunched',
+      'amrapNoticeCount',
+      'amrapNoticeShown',
+      'progressionPendingEntryId',
+    ]) {
+      if (previous.containsKey(key)) current[key] = previous[key];
+    }
+    final previousExercises = previous['exercises'] as List? ?? const [];
+    final favorites = {
+      for (final exercise in previousExercises)
+        exercise['id'].toString(): exercise['favorite'] == true
+    };
+    for (final exercise in current['exercises'] as List) {
+      final favorite = favorites[exercise['id'].toString()];
+      if (favorite != null) exercise['favorite'] = favorite;
+    }
+
+    void restoreOrder(String key) {
+      final remaining = {
+        for (final item in current[key] as List)
+          item['id'].toString(): item as Map<String, dynamic>
+      };
+      final ordered = <Map<String, dynamic>>[];
+      for (final item in previous[key] as List? ?? const []) {
+        final currentItem = remaining.remove(item['id'].toString());
+        if (currentItem != null) ordered.add(currentItem);
+      }
+      ordered.addAll(remaining.values);
+      current[key] = ordered;
+    }
+
+    restoreOrder('exercises');
+    restoreOrder('cycles');
   }
 
   static Map<String, dynamic> _cycleSetJson(Map<String, dynamic> row) => {
@@ -327,7 +431,8 @@ class LocalDatabase {
         'planned': row['planned'] == 1,
       };
 
-  Future<void> writeSnapshot(Map<String, dynamic> snapshot) async {
+  Future<void> writeSnapshot(Map<String, dynamic> snapshot,
+      {String? rawValue}) async {
     final db = await open();
     final now = _now();
     final cycles = [
@@ -378,7 +483,7 @@ class LocalDatabase {
       await txn.delete('exercise_translations');
       await txn.delete('exercises');
 
-      for (final entry in exercises.entries) {
+      for (final (position, entry) in exercises.entries.indexed) {
         final id = entry.key;
         final e = entry.value;
         final ru =
@@ -391,6 +496,8 @@ class LocalDatabase {
           'default_step_kg': e['defaultStepKg'] ?? 5,
           'is_custom': e['isCustom'] == true ? 1 : 0,
           'is_archived': e['archived'] == true ? 1 : 0,
+          'is_favorite': e['favorite'] == true ? 1 : 0,
+          'position': position,
           'created_at': now,
           'updated_at': now,
         });
@@ -419,7 +526,7 @@ class LocalDatabase {
         }
       }
 
-      for (final c in cycles) {
+      for (final (position, c) in cycles.indexed) {
         final id = _entityId('cycle', c['id']);
         final exerciseId = c['exerciseId']?.toString() ??
             exerciseIdForName(c['name'] as String);
@@ -434,6 +541,7 @@ class LocalDatabase {
           'step_kg': c['step'],
           'weight_offset_kg': c['wOffset'] ?? 0,
           'current_day': c['curDay'],
+          'position': position,
           'created_at': now,
           'updated_at': now,
         });
@@ -465,13 +573,18 @@ class LocalDatabase {
         }
       }
 
+      final storedCycleIds = {
+        for (final cycle in cycles) _entityId('cycle', cycle['id'])
+      };
       for (final dateEntry in log.entries) {
         final entries = dateEntry.value as List;
         for (var ei = 0; ei < entries.length; ei++) {
           final e = entries[ei];
           final id = _entityId('entry', e['id']);
-          final cycleId =
+          final linkedCycleId =
               e['cycleId'] == null ? null : _entityId('cycle', e['cycleId']);
+          final cycleId =
+              storedCycleIds.contains(linkedCycleId) ? linkedCycleId : null;
           await txn.insert('workout_entries', {
             'id': id,
             'legacy_id': e['id'] is int ? e['id'] : null,
@@ -548,16 +661,26 @@ class LocalDatabase {
             'updated_at': now,
           },
           conflictAlgorithm: ConflictAlgorithm.replace);
+      final metadata = {
+        'snapshot_initialized': '1',
+        'snapshot_format': _snapshotFormat,
+        'interface_size': snapshot['interfaceSize']?.toString() ?? 'standard',
+        'has_launched': (snapshot['hasLaunched'] == true).toString(),
+        'progression_pending_entry_id':
+            snapshot['progressionPendingEntryId']?.toString() ?? '',
+        'amrap_notice_count': (snapshot['amrapNoticeCount'] ??
+                (snapshot['amrapNoticeShown'] == true ? 1 : 0))
+            .toString(),
+      };
+      for (final entry in metadata.entries) {
+        await txn.insert('app_meta', {'key': entry.key, 'value': entry.value},
+            conflictAlgorithm: ConflictAlgorithm.replace);
+      }
       await txn.insert(
-          'app_meta', {'key': 'snapshot_initialized', 'value': '1'},
-          conflictAlgorithm: ConflictAlgorithm.replace);
-      await txn.insert(
-          'app_meta',
-          {
-            'key': 'interface_size',
-            'value': snapshot['interfaceSize'] ?? 'standard',
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace);
+        'kv',
+        {'key': 'snapshot', 'value': rawValue ?? jsonEncode(snapshot)},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
     });
   }
 
@@ -572,13 +695,4 @@ class LocalDatabase {
         if (s.containsKey('planned') || planned)
           'planned': planned || s['planned'] == true ? 1 : 0,
       };
-
-  static Future<String> _exerciseName(DatabaseExecutor db, String id) async {
-    final rows = await db.query('exercise_translations',
-        where: 'exercise_id = ?',
-        whereArgs: [id],
-        orderBy: "language_code = 'ru' DESC",
-        limit: 1);
-    return rows.isEmpty ? 'Упражнение' : rows.first['name'] as String;
-  }
 }

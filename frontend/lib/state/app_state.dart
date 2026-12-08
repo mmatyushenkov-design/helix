@@ -30,6 +30,18 @@ class AppState extends ChangeNotifier {
   int tabIndex = 0;
   String? lastAddedEntryId;
   DateTime? lastAddedEntryDate;
+  String? progressionPendingEntryId;
+
+  MapEntry<DateTime, DiaryEntry>? get progressionPendingEntry {
+    for (final entry in log.entries) {
+      for (final diaryEntry in entry.value) {
+        if (diaryEntry.id == progressionPendingEntryId) {
+          return MapEntry(DateTime.parse(entry.key), diaryEntry);
+        }
+      }
+    }
+    return null;
+  }
 
   /// Чистое начальное состояние новой установки: стандартный каталог
   /// упражнений остаётся, а дневник, циклы и программы пусты.
@@ -40,6 +52,7 @@ class AppState extends ChangeNotifier {
     cycles.clear();
     templates.clear();
     log.clear();
+    progressionPendingEntryId = null;
   }
 
   /// Демонстрационные данные для тестов и отдельных сценариев разработки.
@@ -284,6 +297,16 @@ class AppState extends ChangeNotifier {
   }
 
   void deleteCycle(Cycle c) {
+    for (final entries in log.values) {
+      for (final entry in entries) {
+        if (entry.cycleId != c.id) continue;
+        entry.cycleId = null;
+        entry.bumped = false;
+        if (progressionPendingEntryId == entry.id) {
+          progressionPendingEntryId = null;
+        }
+      }
+    }
     cycles.removeWhere((x) => x.id == c.id);
     notifyListeners();
   }
@@ -560,9 +583,7 @@ class AppState extends ChangeNotifier {
     if (c != null && c.days.isNotEmpty && e.dayIdx == c.curDay) {
       if (c.curDay >= c.days.length - 1) {
         res = FinishResult(c.tm, c.step);
-        _bump(c, 1);
-        c.curDay = 0;
-        e.bumped = true;
+        progressionPendingEntryId = e.id;
       } else {
         c.curDay++;
       }
@@ -571,23 +592,35 @@ class AppState extends ChangeNotifier {
     return res;
   }
 
-  void keepCycleWeight(DiaryEntry e) {
+  void resolveCycleProgression(DiaryEntry e, {required bool increase}) {
+    if (progressionPendingEntryId != e.id) return;
     final c = cycleById(e.cycleId);
-    if (c == null || !e.bumped) return;
-    _bump(c, -1);
-    e.bumped = false;
+    if (c != null) {
+      if (increase) {
+        _bump(c, 1);
+        e.bumped = true;
+      }
+      c.curDay = 0;
+    }
+    progressionPendingEntryId = null;
     notifyListeners();
   }
 
+  void keepCycleWeight(DiaryEntry e) =>
+      resolveCycleProgression(e, increase: false);
+
   void undoFinish(DiaryEntry e) {
     e.done = false;
+    final wasPending = progressionPendingEntryId == e.id;
+    if (wasPending) progressionPendingEntryId = null;
     final c = cycleById(e.cycleId);
     if (c != null && !_hasLater(e, c)) {
       if (e.bumped) {
         _bump(c, -1);
         c.curDay = e.dayIdx!;
         e.bumped = false;
-      } else if (c.curDay == (e.dayIdx ?? -2) + 1 ||
+      } else if (wasPending ||
+          c.curDay == (e.dayIdx ?? -2) + 1 ||
           (c.curDay == 0 && e.dayIdx == c.days.length - 1)) {
         c.curDay = e.dayIdx!;
       }
@@ -597,12 +630,15 @@ class AppState extends ChangeNotifier {
 
   void deleteEntry(DateTime date, DiaryEntry e) {
     entriesOf(date).removeWhere((x) => x.id == e.id);
+    final wasPending = progressionPendingEntryId == e.id;
+    if (wasPending) progressionPendingEntryId = null;
     final c = cycleById(e.cycleId);
     if (c != null && !_hasLater(e, c)) {
       if (e.bumped) {
         _bump(c, -1);
         c.curDay = e.dayIdx!;
-      } else if (c.curDay == (e.dayIdx ?? -2) + 1 ||
+      } else if (wasPending ||
+          c.curDay == (e.dayIdx ?? -2) + 1 ||
           (c.curDay == 0 && e.dayIdx == c.days.length - 1)) {
         c.curDay = e.dayIdx!;
       }
@@ -622,6 +658,7 @@ class AppState extends ChangeNotifier {
         'amrapNoticeShown': amrapNoticeShown,
         'amrapNoticeCount': amrapNoticeCount,
         'hasLaunched': hasLaunched,
+        'progressionPendingEntryId': progressionPendingEntryId,
         'weightUnit': weightUnit.name,
         'distanceUnit': distanceUnit.name,
       };
@@ -715,6 +752,7 @@ class AppState extends ChangeNotifier {
         cycle.days = waveCycleDays();
       }
     }
+    final cycleIds = cycles.map((cycle) => cycle.id).toSet();
     for (final entries in log.values) {
       for (final entry in entries) {
         entry.exerciseId = idRemap[entry.exerciseId] ?? entry.exerciseId;
@@ -725,12 +763,28 @@ class AppState extends ChangeNotifier {
           entry.name = exercise.nameRu;
           if (j['schemaVersion'] == null) entry.recordFormat = exercise.format;
         }
+        if (entry.cycleId != null && !cycleIds.contains(entry.cycleId)) {
+          entry.cycleId = null;
+          entry.bumped = false;
+        }
       }
     }
     for (final template in templates) {
       for (final item in template.items) {
         item.exerciseId = idRemap[item.exerciseId] ?? item.exerciseId;
       }
+    }
+    progressionPendingEntryId = j['progressionPendingEntryId']?.toString();
+    final pending = progressionPendingEntry;
+    final pendingCycle =
+        pending == null ? null : cycleById(pending.value.cycleId);
+    if (pending == null ||
+        !pending.value.done ||
+        pendingCycle == null ||
+        pendingCycle.days.isEmpty ||
+        pending.value.dayIdx != pendingCycle.days.length - 1 ||
+        pendingCycle.curDay != pending.value.dayIdx) {
+      progressionPendingEntryId = null;
     }
     // Единый фирменный акцент; старые пользовательские цвета игнорируем.
     accent = AppColors.accentOrange;

@@ -506,18 +506,23 @@ List<Exercise> defaultExercises() => [
 
 final exerciseNames = [for (final e in defaultExercises()) e.nameRu];
 
+const currentRirCodes = <int>{0, 1, 3, 4, 5, 6};
+
+/// Старые backup могут содержать AMRAP и точный запас отдельными полями.
+int normalizeRirCode(int code, {bool legacyAmrap = false, int? legacyRirReps}) {
+  if (legacyAmrap || code == 2) return 1;
+  if (legacyRirReps != null) return rirCodeFromReps(legacyRirReps);
+  return currentRirCodes.contains(code) ? code : 0;
+}
+
 class CycleSet {
   double? w;
   double? pct;
   int reps;
   int rir;
 
-  /// Минимальное число повторений в подходе AMRAP: в дневник переносится
-  /// базовое число, которое пользователь может изменить.
-  bool amrap;
-
-  /// Для подхода, который пишется на 1 повторение, но считается как 2 до отказа.
-  int? rirReps;
+  /// AMRAP — код текущей шкалы RIR, а не отдельное сохраняемое поле.
+  bool get amrap => rir == 1;
   int durationSec;
   double distanceM;
 
@@ -525,20 +530,17 @@ class CycleSet {
     this.w,
     this.pct,
     required this.reps,
-    required this.rir,
-    this.amrap = false,
-    this.rirReps,
+    required int rir,
+    bool amrap = false,
     this.durationSec = 0,
     this.distanceM = 0,
-  });
+  }) : rir = normalizeRirCode(rir, legacyAmrap: amrap);
 
   Map<String, dynamic> toJson() => {
         'w': w,
         'pct': pct,
         'reps': reps,
-        'rir': rir,
-        if (amrap) 'amrap': true,
-        if (rirReps != null) 'rirReps': rirReps,
+        'rir': normalizeRirCode(rir),
         'durationSec': durationSec,
         'distanceM': distanceM,
       };
@@ -547,9 +549,9 @@ class CycleSet {
         w: (j['w'] as num?)?.toDouble(),
         pct: (j['pct'] as num?)?.toDouble(),
         reps: j['reps'] as int? ?? 0,
-        rir: j['rir'] as int? ?? 0,
-        amrap: j['amrap'] as bool? ?? false,
-        rirReps: j['rirReps'] as int?,
+        rir: normalizeRirCode(j['rir'] as int? ?? 0,
+            legacyAmrap: j['amrap'] as bool? ?? false,
+            legacyRirReps: j['rirReps'] as int?),
         durationSec: j['durationSec'] as int? ?? 0,
         distanceM: (j['distanceM'] as num? ?? 0).toDouble(),
       );
@@ -639,16 +641,16 @@ class DiarySet {
   DiarySet({
     this.w = 0,
     this.reps = 0,
-    this.rir = 0,
+    int rir = 0,
     this.durationSec = 0,
     this.distanceM = 0,
     this.planned = false,
-  });
+  }) : rir = normalizeRirCode(rir);
 
   Map<String, dynamic> toJson() => {
         'w': w,
         'reps': reps,
-        'rir': rir,
+        'rir': normalizeRirCode(rir),
         'durationSec': durationSec,
         'distanceM': distanceM,
         'planned': planned,
@@ -657,7 +659,9 @@ class DiarySet {
   factory DiarySet.fromJson(Map<String, dynamic> j) => DiarySet(
         w: (j['w'] as num? ?? 0).toDouble(),
         reps: j['reps'] as int? ?? 0,
-        rir: j['rir'] as int? ?? 0,
+        rir: normalizeRirCode(j['rir'] as int? ?? 0,
+            legacyAmrap: j['amrap'] as bool? ?? false,
+            legacyRirReps: j['rirReps'] as int?),
         durationSec: j['durationSec'] as int? ?? 0,
         distanceM: (j['distanceM'] as num? ?? 0).toDouble(),
         planned: j['planned'] as bool? ?? false,
@@ -847,7 +851,7 @@ List<CycleDay> previousTmpl531days() => [
       CycleDay([
         CycleSet(pct: 75, reps: 5, rir: 3),
         CycleSet(pct: 85, reps: 3, rir: 2),
-        CycleSet(pct: 95, reps: 1, rir: 0, rirReps: 2),
+        CycleSet(pct: 95, reps: 1, rir: 0, amrap: true),
       ]),
       CycleDay([
         CycleSet(pct: 50, reps: 5, rir: 6),
@@ -889,8 +893,6 @@ bool cycleDaysEqual(Cycle c, List<CycleDay> days) =>
                 c.days[i].sets[k].pct,
                 c.days[i].sets[k].reps,
                 c.days[i].sets[k].rir,
-                c.days[i].sets[k].amrap,
-                c.days[i].sets[k].rirReps,
               )
         ].toString() ==
         [
@@ -900,8 +902,6 @@ bool cycleDaysEqual(Cycle c, List<CycleDay> days) =>
                 days[i].sets[k].pct,
                 days[i].sets[k].reps,
                 days[i].sets[k].rir,
-                days[i].sets[k].amrap,
-                days[i].sets[k].rirReps,
               )
         ].toString();
 
@@ -1130,7 +1130,7 @@ int calculateRir({
   return rirCodeFromReps(estimateMaxReps(trainingMax, weight) - reps);
 }
 
-int cycleSetRir(Cycle c, CycleSet s) => s.rir.clamp(0, 6);
+int cycleSetRir(Cycle c, CycleSet s) => normalizeRirCode(s.rir);
 
 /// Гантели — 2 кг, тяжёлые базовые движения — 5 кг, остальные — 2,5 кг.
 double defaultStep(String name) {

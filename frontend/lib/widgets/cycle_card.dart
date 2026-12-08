@@ -294,8 +294,7 @@ class _CycleCardState extends State<CycleCard>
                           SetBoxData(
                               w: setWeight(c, s),
                               reps: s.reps,
-                              rir: cycleSetRir(c, s),
-                              amrap: s.amrap),
+                              rir: cycleSetRir(c, s)),
                       ]),
                     ),
                   );

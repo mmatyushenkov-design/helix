@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../state/persistence.dart';
 import '../theme.dart';
 import '../widgets/cycle_card.dart';
 import '../widgets/close_icon.dart';
@@ -69,146 +70,162 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
 
   Future<bool> _confirm(String text) => showConfirmDialog(context, text);
 
+  bool _closing = false;
+
+  Future<void> _close() async {
+    if (_closing) return;
+    appState.touch();
+    await flushPersistence();
+    if (!mounted) return;
+    setState(() => _closing = true);
+    Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: const BackButton(),
-        title: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 6,
-          children: [
-            Text(appState.exerciseName(c.exerciseId, c.name),
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-            FlameLabel(
-                text: c.tm <= 0
-                    ? '? | ? ${appState.weightLabel}'
-                    : '${fmtW(appState.weightForDisplay(c.tm))} ${appState.weightLabel} | ${fmtW(appState.weightForDisplay(c.bestW))}×${c.bestR}'),
-          ],
-        ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        key: const Key('cycle-save'),
-        onPressed: () {
-          appState.touch();
-          Navigator.pop(context);
+    return PopScope(
+        canPop: _closing,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _close();
         },
-        backgroundColor: appState.accent,
-        foregroundColor: Colors.black,
-        label: const Text('Сохранить',
-            style: TextStyle(fontWeight: FontWeight.w700)),
-      ),
-      body: SafeArea(
-        top: false,
-        child: ListView(
-          key: const Key('cycle-edit-list'),
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
-          children: [
-            _parameter(
-              label: 'Расчётный разовый максимум',
-              help:
-                  'Расчётный максимум — максимальный вес в этом упражнении на одно повторение, использующийся для расчёта подходов цикла (чем меньше повторений в подходе, используемом для расчёта — тем точнее вычисление).',
-              onTap: _editTm,
-              child: c.tm <= 0
-                  ? const Text('?',
-                      style:
-                          TextStyle(fontSize: 20, fontWeight: FontWeight.w700))
-                  : Text.rich(
-                      TextSpan(children: [
-                        TextSpan(text: fmtW(appState.weightForDisplay(c.tm))),
-                        TextSpan(
-                            text: ' ${appState.weightLabel}',
-                            style: const TextStyle(
-                                fontSize: 12, color: AppColors.textDim)),
-                      ]),
-                      style: const TextStyle(
-                          fontSize: 15, fontWeight: FontWeight.w700),
+        child: Scaffold(
+          appBar: AppBar(
+            leading: const BackButton(),
+            title: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              children: [
+                Text(appState.exerciseName(c.exerciseId, c.name),
+                    style: const TextStyle(
+                        fontSize: 18, fontWeight: FontWeight.w800)),
+                FlameLabel(
+                    text: c.tm <= 0
+                        ? '? | ? ${appState.weightLabel}'
+                        : '${fmtW(appState.weightForDisplay(c.tm))} ${appState.weightLabel} | ${fmtW(appState.weightForDisplay(c.bestW))}×${c.bestR}'),
+              ],
+            ),
+          ),
+          floatingActionButton: FloatingActionButton.extended(
+            key: const Key('cycle-save'),
+            onPressed: _close,
+            backgroundColor: appState.accent,
+            foregroundColor: Colors.black,
+            label: const Text('Сохранить',
+                style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+          body: SafeArea(
+            top: false,
+            child: ListView(
+              key: const Key('cycle-edit-list'),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+              children: [
+                _parameter(
+                  label: 'Расчётный разовый максимум',
+                  help:
+                      'Расчётный максимум — максимальный вес в этом упражнении на одно повторение, использующийся для расчёта подходов цикла (чем меньше повторений в подходе, используемом для расчёта — тем точнее вычисление).',
+                  onTap: _editTm,
+                  child: c.tm <= 0
+                      ? const Text('?',
+                          style: TextStyle(
+                              fontSize: 20, fontWeight: FontWeight.w700))
+                      : Text.rich(
+                          TextSpan(children: [
+                            TextSpan(
+                                text: fmtW(appState.weightForDisplay(c.tm))),
+                            TextSpan(
+                                text: ' ${appState.weightLabel}',
+                                style: const TextStyle(
+                                    fontSize: 12, color: AppColors.textDim)),
+                          ]),
+                          style: const TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700),
+                        ),
+                ),
+                const SizedBox(height: 12),
+                _parameter(
+                  label: 'Минимальный шаг прогресса',
+                  help:
+                      'Минимальный шаг прогресса — вес, который прибавится к каждому подходу цикла и расчётному разовому максимуму после полного прохождения цикла. (Рекомендуется выставлять шаг меньше в упражнениях на маленькие мышечные группы (плечи, руки), и больше в упражнениях на большие мышечные группы).',
+                  child: DropdownButton<double>(
+                    value: c.step,
+                    isExpanded: true,
+                    underline: const SizedBox.shrink(),
+                    dropdownColor: AppColors.surface2,
+                    style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.text),
+                    items: [
+                      for (final step in stepOptions)
+                        DropdownMenuItem(
+                            value: step,
+                            child: Text(
+                                '${fmtW(appState.weightForDisplay(step))} ${appState.weightLabel}')),
+                    ],
+                    onChanged: (v) => _mutate(() => c.step = v ?? c.step),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                    'Нажми на подход, чтобы изменить вес, процент или RIR',
+                    style: TextStyle(fontSize: 12, color: AppColors.textDim)),
+                const SizedBox(height: 14),
+                for (var i = 0; i < c.days.length; i++) _dayCard(i),
+                const SizedBox(height: 4),
+                // добавить день
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: c.days.length >= 12
+                      ? null
+                      : () => _mutate(() => c.days.add(CycleDay([
+                            plannedCycleSet(60, 5),
+                            plannedCycleSet(65, 5),
+                            plannedCycleSet(70, 5),
+                          ]))),
+                  child: DashedBorder(
+                    color: AppColors.border,
+                    radius: 14,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Center(
+                        child: Text('+ Добавить день',
+                            style: TextStyle(
+                                fontSize: 14, color: AppColors.textDim)),
+                      ),
                     ),
-            ),
-            const SizedBox(height: 12),
-            _parameter(
-              label: 'Минимальный шаг прогресса',
-              help:
-                  'Минимальный шаг прогресса — вес, который прибавится к каждому подходу цикла и расчётному разовому максимуму после полного прохождения цикла. (Рекомендуется выставлять шаг меньше в упражнениях на маленькие мышечные группы (плечи, руки), и больше в упражнениях на большие мышечные группы).',
-              child: DropdownButton<double>(
-                value: c.step,
-                isExpanded: true,
-                underline: const SizedBox.shrink(),
-                dropdownColor: AppColors.surface2,
-                style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.text),
-                items: [
-                  for (final step in stepOptions)
-                    DropdownMenuItem(
-                        value: step,
-                        child: Text(
-                            '${fmtW(appState.weightForDisplay(step))} ${appState.weightLabel}')),
-                ],
-                onChanged: (v) => _mutate(() => c.step = v ?? c.step),
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Text('Нажми на подход, чтобы изменить вес, процент или RIR',
-                style: TextStyle(fontSize: 12, color: AppColors.textDim)),
-            const SizedBox(height: 14),
-            for (var i = 0; i < c.days.length; i++) _dayCard(i),
-            const SizedBox(height: 4),
-            // добавить день
-            InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: c.days.length >= 12
-                  ? null
-                  : () => _mutate(() => c.days.add(CycleDay([
-                        plannedCycleSet(60, 5),
-                        plannedCycleSet(65, 5),
-                        plannedCycleSet(70, 5),
-                      ]))),
-              child: DashedBorder(
-                color: AppColors.border,
-                radius: 14,
-                child: Container(
+                  ),
+                ),
+                const SizedBox(height: 14),
+                // удалить цикл
+                SizedBox(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Center(
-                    child: Text('+ Добавить день',
-                        style:
-                            TextStyle(fontSize: 14, color: AppColors.textDim)),
+                  child: OutlinedButton(
+                    onPressed: () async {
+                      if (await _confirm('Удалить цикл «${c.name}»?')) {
+                        appState.deleteCycle(c);
+                        await _close();
+                      }
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFD06060),
+                      side: const BorderSide(
+                          color: Color(0xFFA03030), width: 1.5),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: const Text('Удалить цикл'),
                   ),
                 ),
-              ),
+              ],
             ),
-            const SizedBox(height: 14),
-            // удалить цикл
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: () async {
-                  if (await _confirm('Удалить цикл «${c.name}»?')) {
-                    appState.deleteCycle(c);
-                    if (context.mounted) Navigator.pop(context);
-                  }
-                },
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFFD06060),
-                  side: const BorderSide(color: Color(0xFFA03030), width: 1.5),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-                child: const Text('Удалить цикл'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+          ),
+        ));
   }
 
   Widget _parameter({
@@ -308,7 +325,6 @@ class _CycleEditScreenState extends State<CycleEditScreen> {
                   w: setWeight(c, s),
                   reps: s.reps,
                   rir: cycleSetRir(c, s),
-                  amrap: s.amrap,
                   pct: s.pct ??
                       (c.tm > 0
                           ? ((s.w ?? 0) / c.tm * 100).roundToDouble()

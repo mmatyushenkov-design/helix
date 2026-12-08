@@ -1,12 +1,19 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:workout_tracker_frontend/models/models.dart';
 import 'package:workout_tracker_frontend/state/app_state.dart';
+import 'package:workout_tracker_frontend/state/persistence.dart';
+import 'package:workout_tracker_frontend/storage/local_database.dart';
 import 'package:workout_tracker_frontend/storage/local_store_io.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(sqfliteFfiInit);
   test('Первый запуск: русский только для русской системной локали', () {
     expect(languageForLocale(const Locale('ru', 'RU')), 'ru');
     expect(languageForLocale(const Locale('en', 'US')), 'en');
@@ -50,6 +57,15 @@ void main() {
   });
 
   test('SQLite: добавленные упражнения и подходы восстанавливаются', () async {
+    final directory =
+        await Directory.systemTemp.createTemp('workout-tracker-store-');
+    final store = LocalStore(
+        factory: databaseFactoryFfi,
+        databasePath: p.join(directory.path, 'test.db'));
+    addTearDown(() async {
+      await store.close();
+      await directory.delete(recursive: true);
+    });
     final state = AppState()..initializeDefaults();
     final date = DateTime(2026, 12, 1);
     final exercise = state.exerciseByName('Жим лёжа')!;
@@ -58,7 +74,6 @@ void main() {
     entry.sets.add(DiarySet(w: 100, reps: 5, rir: 3));
     state.recordSavedSet(entry, entry.sets.single);
 
-    final store = LocalStore();
     await store.write(jsonEncode(state.toJson()));
     final raw = await store.read();
     expect(raw, isNotNull);
@@ -69,5 +84,80 @@ void main() {
     expect(restoredEntry.sets.single.w, 100);
     expect(restoredEntry.sets.single.reps, 5);
     expect(restoredEntry.sets.single.rir, 3);
+  });
+
+  test('Автосохранение: пересозданный цикл переживает повторное открытие',
+      () async {
+    final directory =
+        await Directory.systemTemp.createTemp('workout-tracker-persistence-');
+    final path = p.join(directory.path, 'cycles.db');
+    final store = LocalStore(factory: databaseFactoryFfi, databasePath: path);
+    addTearDown(() async {
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+    appState.initializeDefaults();
+    await initPersistence(localStore: store);
+
+    final oldCycle = appState.addCycle('Жим лёжа');
+    oldCycle.days.first.sets.addAll([
+      plannedCycleSet(75, 5),
+      plannedCycleSet(80, 5),
+      plannedCycleSet(85, 5),
+    ]);
+    appState.touch();
+    await flushPersistence();
+    final oldId = oldCycle.id;
+
+    appState.deleteCycle(oldCycle);
+    final replacement = appState.addCycle('Жим лёжа');
+    replacement.curDay = 2;
+    appState.touch();
+    await flushPersistence();
+    await store.close();
+
+    final reopened =
+        LocalStore(factory: databaseFactoryFfi, databasePath: path);
+    final raw = await reopened.read();
+    await reopened.close();
+    final restored = AppState()
+      ..loadJson(jsonDecode(raw!) as Map<String, dynamic>);
+    expect(restored.cycles, hasLength(1));
+    expect(restored.cycles.single.id, replacement.id);
+    expect(restored.cycles.single.id, isNot(oldId));
+    expect(restored.cycles.single.days.first.sets, hasLength(3));
+    expect(restored.cycles.single.curDay, 2);
+    expect(persistenceError.value, isNull);
+  });
+
+  test('Повреждённое хранилище не перезаписывается начальным состоянием',
+      () async {
+    final directory =
+        await Directory.systemTemp.createTemp('workout-tracker-corrupt-');
+    final path = p.join(directory.path, 'corrupt.db');
+    final legacy =
+        LocalDatabase(factory: databaseFactoryFfi, databasePath: path);
+    final legacyDb = await legacy.open();
+    await legacyDb.insert('kv', {'key': 'snapshot', 'value': 'not-json'});
+    await legacy.close();
+    final store = LocalStore(factory: databaseFactoryFfi, databasePath: path);
+    addTearDown(() async {
+      await store.close();
+      await directory.delete(recursive: true);
+    });
+
+    appState.initializeDefaults();
+    await initPersistence(localStore: store);
+    expect(persistenceError.value, 'load');
+    appState.addCycle('Жим лёжа');
+    await flushPersistence();
+
+    final verification =
+        LocalDatabase(factory: databaseFactoryFfi, databasePath: path);
+    final db = await verification.open();
+    final rows =
+        await db.query('kv', where: 'key = ?', whereArgs: ['snapshot']);
+    expect(rows.single['value'], 'not-json');
+    await verification.close();
   });
 }

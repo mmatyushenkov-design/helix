@@ -17,7 +17,7 @@ void main() {
     final gesture =
         await tester.startGesture(tester.getCenter(find.text(first.name)));
     await tester.pump(const Duration(milliseconds: 700));
-    await gesture.moveBy(const Offset(0, 250));
+    await gesture.moveBy(const Offset(0, 320));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 

@@ -44,7 +44,52 @@ class WorkoutTrackerApp extends StatelessWidget {
         ],
         theme: AppTheme.dark(accent: appState.accent),
         builder: (context, child) => HapticTapScope(
-          child: child ?? const SizedBox.shrink(),
+          child: ValueListenableBuilder<String?>(
+            valueListenable: persistenceError,
+            builder: (context, error, _) {
+              final content = child ?? const SizedBox.shrink();
+              if (error == null) return content;
+              return Stack(children: [
+                content,
+                SafeArea(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Material(
+                        color: AppColors.surface2,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          child: Row(children: [
+                            Expanded(
+                              child: Text(
+                                error == 'load'
+                                    ? (appState.language == 'en'
+                                        ? 'Storage is damaged. Restore a backup in Settings'
+                                        : 'Хранилище повреждено. Восстановите копию в настройках')
+                                    : (appState.language == 'en'
+                                        ? 'Changes are not saved'
+                                        : 'Изменения не сохранены'),
+                              ),
+                            ),
+                            if (error != 'load')
+                              TextButton(
+                                onPressed: retryPersistence,
+                                child: Text(appState.language == 'en'
+                                    ? 'Retry'
+                                    : 'Повторить'),
+                              ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ]);
+            },
+          ),
         ),
         home: switch (Uri.base.queryParameters['screen']) {
           'stats' => const StatsListScreen(),
